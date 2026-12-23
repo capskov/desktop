@@ -355,7 +355,12 @@ void OCC::SyncEngine::slotItemDiscovered(const OCC::SyncFileItemPtr &item)
             && item->_type == ItemTypeFile && !item->isEncrypted()
             && !item->_etag.isEmpty() && item->_etag != "empty_etag"
             && item->_renameTarget.isEmpty() && !item->_fileId.isEmpty();
-        if (!upload && !remove && instruction != CSYNC_INSTRUCTION_NONE
+        const bool move = _syncOptions._experimentalUploadMirror
+            && instruction == CSYNC_INSTRUCTION_RENAME && item->_direction == SyncFileItem::Up
+            && item->_type == ItemTypeFile && !item->isEncrypted()
+            && !item->_etag.isEmpty() && item->_etag != "empty_etag"
+            && !item->_renameTarget.isEmpty() && !item->_fileId.isEmpty();
+        if (!upload && !remove && !move && instruction != CSYNC_INSTRUCTION_NONE
             && instruction != CSYNC_INSTRUCTION_IGNORE && instruction != CSYNC_INSTRUCTION_ERROR) {
             qCInfo(lcEngine) << "Upload-only: blocked operation" << item->_file << instruction << item->_direction;
             if (instruction == CSYNC_INSTRUCTION_CONFLICT || instruction == CSYNC_INSTRUCTION_TYPE_CHANGE
@@ -1139,9 +1144,13 @@ void SyncEngine::finishSync()
             const bool remove = _syncOptions._experimentalUploadMirror
                 && instruction == CSYNC_INSTRUCTION_REMOVE && item->_type == ItemTypeFile
                 && !item->_etag.isEmpty() && item->_etag != "empty_etag" && !item->_fileId.isEmpty();
+            const bool move = _syncOptions._experimentalUploadMirror
+                && instruction == CSYNC_INSTRUCTION_RENAME && item->_type == ItemTypeFile
+                && !item->_etag.isEmpty() && item->_etag != "empty_etag" && !item->_fileId.isEmpty()
+                && !item->_renameTarget.isEmpty();
             if (item->_direction != SyncFileItem::Up
-                || (instruction != CSYNC_INSTRUCTION_NEW && instruction != CSYNC_INSTRUCTION_SYNC && !remove)
-                || item->isEncrypted() || !item->_renameTarget.isEmpty()) {
+                || (instruction != CSYNC_INSTRUCTION_NEW && instruction != CSYNC_INSTRUCTION_SYNC && !remove && !move)
+                || item->isEncrypted() || (!move && !item->_renameTarget.isEmpty())) {
                 Q_EMIT syncError(tr("Upload-only safety guard blocked the sync before propagation."), ErrorCategory::GenericError);
                 finalize(false);
                 return;

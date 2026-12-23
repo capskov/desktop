@@ -226,6 +226,58 @@ private Q_SLOTS:
         QVERIFY(rejected);
     }
 
+    void testExperimentalMirrorFileRename()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        const auto expectedTag = fakeFolder.remoteModifier().find("C/c1")->etag;
+        fakeFolder.localModifier().rename("C/c1", "C/renamed");
+        QByteArray actualTag, overwrite;
+        fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
+            if (req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "MOVE") {
+                actualTag = req.rawHeader("If-Match");
+                overwrite = req.rawHeader("Overwrite");
+            }
+            return nullptr;
+        });
+        const auto before = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), before);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(!remote.find("C/c1"));
+        QVERIFY(remote.find("C/renamed"));
+        QCOMPARE(actualTag, '"' + expectedTag + '"');
+        QCOMPARE(overwrite, QByteArray("F"));
+    }
+
+    void testExperimentalMirrorMoveRefusalKeepsLocal()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().rename("C/c1", "C/renamed");
+        bool rejected = false;
+        fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation op, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
+            if (req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "MOVE") {
+                rejected = true;
+                return new FakeErrorReply(op, req, this, 412);
+            }
+            return nullptr;
+        });
+        const auto before = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), before);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(remote.find("C/c1"));
+        QVERIFY(!remote.find("C/renamed"));
+        QVERIFY(rejected);
+    }
+
     void testDirDownload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);

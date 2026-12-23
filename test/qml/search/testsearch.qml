@@ -769,8 +769,10 @@ Item {
             compare(resultDelegate.loadedItem.hoverEnabled, true)
             compare(findChild(resultDelegate.loadedItem, "providerHeaderIconTint"), null)
 
-            mouseMove(input, 1, 1)
-            mouseMove(input, 2, 2)
+            // Move well inside the test window, away from the delegate and
+            // from its edge, to avoid an Xvfb pointer entering another window.
+            mouseMove(input, input.width - 30, input.height / 2, 50)
+            mouseMove(input, input.width - 20, input.height / 2, 50)
             tryCompare(resultDelegate.loadedItem, "hovered", false)
             compare(resultDelegate.loadedItem.background.color.toString(), "#00000000")
             mouseMove(resultDelegate.loadedItem, 1, 1)

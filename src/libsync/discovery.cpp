@@ -1689,8 +1689,13 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
 
     // Function to gradually check conditions for accepting a move-candidate
     auto moveCheck = [&]() {
-        // Keep the old remote name; upload a fresh copy at the new local name.
-        if (_discoveryData->_syncOptions._experimentalUploadOnly) {
+        // Backup keeps the old remote name. Mirror may atomically MOVE a
+        // known unchanged file, but never a directory (possibly remote-only children).
+        if (_discoveryData->_syncOptions._experimentalUploadOnly
+            && (!_discoveryData->_syncOptions._experimentalUploadMirror
+                || base._type != ItemTypeFile || item->_type != ItemTypeFile
+                || base.isE2eEncrypted() || base._etag.isEmpty() || base._etag == "empty_etag"
+                || base._fileId.isEmpty())) {
             return false;
         }
         if (!base.isValid()) {
@@ -1891,8 +1896,13 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
         qCInfo(lcDisco) << "Rename detected (up) " << item->_file << " -> " << item->_renameTarget;
     };
     if (wasDeletedOnClient.first) {
-        recurseQueryServer = wasDeletedOnClient.second == base._etag ? ParentNotChanged : NormalQuery;
-        processRename(path);
+        if (_discoveryData->_syncOptions._experimentalUploadMirror
+            && wasDeletedOnClient.second != base._etag) {
+            postProcessLocalNew(); // Do not move a remotely changed source.
+        } else {
+            recurseQueryServer = wasDeletedOnClient.second == base._etag ? ParentNotChanged : NormalQuery;
+            processRename(path);
+        }
     } else {
         // We must query the server to know if the etag has not changed
         _pendingAsyncJobs++;

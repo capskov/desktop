@@ -112,3 +112,5 @@ A separate CLI switch and journal are being tested. Only a previously observed r
 ## GUI experiment (not deployment-ready)
 
 Set CAP_EXPERIMENTAL_SYNC_MODES=1 only for a disposable development client. A new classic folder connection can select a per-folder mode. The persisted version 14, independent GUI journal and refusal to reuse pre-existing journals prevent an older client from interpreting the same state as bidirectional. One-way configurations disallow VFS and selective sync. Existing-folder mode transition and complete directory/move support are not yet implemented. Do not use production data.
+
+Regular-file MOVE is now experimental for mirror only. It requires the previous matching journal identity, old local path absent, target regular file present and unchanged, If-Match and Overwrite:F. A failed MOVE must not roll back the local rename. Directory MOVE, ordered mixed uploads/deletes, transitions and real server validation remain open. The originating upstream Qt search mouse test failed once on Xvfb; its pointer position was moved further inside the window without changing assertions.

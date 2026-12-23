@@ -29,6 +29,14 @@ MoveJob::MoveJob(AccountPtr account, const QString &path,
 {
 }
 
+MoveJob::MoveJob(AccountPtr account, const QString &path, const QString &destination,
+    QMap<QByteArray, QByteArray> extraHeaders, QObject *parent)
+    : AbstractNetworkJob(account, path, parent)
+    , _destination(destination)
+    , _extraHeaders(extraHeaders)
+{
+}
+
 MoveJob::MoveJob(AccountPtr account, const QUrl &url, const QString &destination,
     QMap<QByteArray, QByteArray> extraHeaders, QObject *parent)
     : AbstractNetworkJob(account, QString(), parent)
@@ -75,6 +83,28 @@ void PropagateRemoteMove::start()
 
     QString origin = propagator()->adjustRenamedPath(_item->_file);
     qCInfo(lcPropagateRemoteMove) << origin << _item->_renameTarget;
+
+    QMap<QByteArray, QByteArray> mirrorHeaders;
+    if (propagator()->syncOptions()._experimentalUploadOnly) {
+        SyncJournalFileRecord previous;
+        const QFileInfo oldLocal(propagator()->fullLocalPath(_item->_originalFile));
+        const QFileInfo newLocal(propagator()->fullLocalPath(_item->_renameTarget));
+        if (!propagator()->syncOptions()._experimentalUploadMirror
+            || _item->_type != ItemTypeFile || _item->isEncrypted()
+            || _item->_renameTarget.isEmpty() || origin == _item->_renameTarget
+            || oldLocal.exists() || oldLocal.isSymLink() || !newLocal.isFile() || newLocal.isSymLink()
+            || _item->_etag.isEmpty() || _item->_etag == "empty_etag" || _item->_fileId.isEmpty()
+            || !propagator()->_journal->getFileRecord(_item->_originalFile, &previous)
+            || !previous.isValid() || previous._type != ItemTypeFile || previous.isE2eEncrypted()
+            || previous._etag != _item->_etag || previous._fileId != _item->_fileId
+            || previous._fileSize != newLocal.size()
+            || previous._modtime != FileSystem::getModTime(newLocal.absoluteFilePath())) {
+            done(SyncFileItem::NormalError, tr("Mirror move preconditions not satisfied."), ErrorCategory::GenericError);
+            return;
+        }
+        mirrorHeaders[QByteArrayLiteral("If-Match")] = '"' + previous._etag + '"';
+        mirrorHeaders[QByteArrayLiteral("Overwrite")] = QByteArrayLiteral("F");
+    }
 
     if (origin == _item->_renameTarget) {
         // The parent has been renamed already so there is nothing more to do.
@@ -172,7 +202,7 @@ void PropagateRemoteMove::start()
     }
     qCDebug(lcPropagateRemoteMove) << remoteSource << remoteDestination;
 
-    _job = new MoveJob(propagator()->account(), remoteSource, remoteDestination, this);
+    _job = new MoveJob(propagator()->account(), remoteSource, remoteDestination, mirrorHeaders, this);
     connect(_job.data(), &MoveJob::finishedSignal, this, &PropagateRemoteMove::slotMoveJobFinished);
     propagator()->_activeJobList.append(this);
     _job->start();
@@ -203,6 +233,11 @@ void PropagateRemoteMove::slotMoveJobFinished()
     if (err != QNetworkReply::NoError) {
         SyncFileItem::Status status = classifyError(err, _item->_httpErrorCode,
             &propagator()->_anotherSyncNeeded);
+        if (propagator()->syncOptions()._experimentalUploadOnly) {
+            // Server refusal must not undo the user's local rename.
+            done(status, _job->errorString(), ErrorCategory::GenericError);
+            return;
+        }
         const auto filePath = propagator()->fullLocalPath(_item->_renameTarget);
         const auto filePathOriginal = propagator()->fullLocalPath(_item->_originalFile);
         const auto oldFile = QFileInfo{filePathOriginal};

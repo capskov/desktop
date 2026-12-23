@@ -23,6 +23,8 @@ class OWNCLOUDSYNC_EXPORT MoveJob : public AbstractNetworkJob
 
 public:
     explicit MoveJob(AccountPtr account, const QString &path, const QString &destination, QObject *parent = nullptr);
+    explicit MoveJob(AccountPtr account, const QString &path, const QString &destination,
+        QMap<QByteArray, QByteArray> extraHeaders, QObject *parent);
     explicit MoveJob(AccountPtr account, const QUrl &url, const QString &destination,
         QMap<QByteArray, QByteArray> _extraHeaders, QObject *parent = nullptr);
 
