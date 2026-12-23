@@ -615,12 +615,13 @@ FolderWizardSelectiveSync::FolderWizardSelectiveSync(const AccountPtr &account)
     _selectiveSync = new SelectiveSyncWidget(account, this);
     layout->addWidget(_selectiveSync);
 
-    if (qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") == 1) {
-        layout->addWidget(new QLabel(tr("Sync direction (disposable test folders only)"), this));
+    if (FolderDefinition::capSyncModesAvailable()) {
+        layout->addWidget(new QLabel(tr("Sync direction"), this));
         _syncDirection = new QComboBox(this);
+        _syncDirection->setObjectName(QStringLiteral("capSyncDirection"));
         _syncDirection->addItem(tr("Bidirectional (default)"), 0);
-        _syncDirection->addItem(tr("Upload backup: keep server-only files (experimental)"), 1);
-        _syncDirection->addItem(tr("Upload mirror: delete server-only files (experimental)"), 2);
+        _syncDirection->addItem(tr("Upload backup: keep server-only files"), 1);
+        _syncDirection->addItem(tr("Upload mirror: delete server-only files"), 2);
         layout->addWidget(_syncDirection);
         connect(_syncDirection, &QComboBox::currentIndexChanged, this, [this] {
             const bool oneWay = _syncDirection->currentData().toInt() != 0;

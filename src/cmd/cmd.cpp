@@ -183,8 +183,8 @@ void help()
     std::cout << std::endl;
     std::cout << "Options:" << std::endl;
     std::cout << "  --silent, -s           Don't be so verbose" << std::endl;
-    std::cout << "  --experimental-upload-only  Only upload new/changed files; keep deletions and conflicts untouched. Test folders only." << std::endl;
-    std::cout << "  --experimental-upload-mirror  Experimental guarded file removals. Disposable test folders only." << std::endl;
+    std::cout << "  --experimental-upload-only  PC authoritative upload; retain server-only files. Never modify local files." << std::endl;
+    std::cout << "  --experimental-upload-mirror  PC authoritative upload and scoped mirror deletion. Never modify local files." << std::endl;
     std::cout << "  --httpproxy [proxy]    Specify a http proxy to use." << std::endl;
     std::cout << "                         Proxy is http://server:port" << std::endl;
     std::cout << "  --trust                Trust the SSL certification." << std::endl;

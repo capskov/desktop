@@ -48,6 +48,7 @@ class MacSandboxPersistentAccess;
 class FolderDefinition
 {
 public:
+    static bool capSyncModesAvailable();
     enum class SyncDirection { Bidirectional = 0, UploadBackup = 1, UploadMirror = 2 };
     SyncDirection syncDirection = SyncDirection::Bidirectional;
     [[nodiscard]] bool isUploadOnly() const { return syncDirection != SyncDirection::Bidirectional; }

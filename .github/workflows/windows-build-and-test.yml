@@ -122,6 +122,26 @@ jobs:
         run: |
           echo "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
    
+
+      - name: Enable upstream MSI helper build
+        shell: pwsh
+        run: |
+          $target = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}"
+          $blueprint = Join-Path $target "etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client\nextcloud-client.py"
+          if (!(Test-Path $blueprint)) { throw "Craft blueprint not found" }
+          $source = Get-Content $blueprint -Raw
+          $needle = "        super().__init__(**kwargs)"
+          if (!$source.Contains($needle)) { throw "Expected Craft blueprint constructor absent" }
+          $source = $source.Replace($needle, $needle + [Environment]::NewLine + '        self.subinfo.options.configure.args += ["-DBUILD_WIN_MSI=ON"]')
+          Set-Content $blueprint $source -Encoding utf8
+          python -m py_compile $blueprint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!$env:WIX -or !(Test-Path "$env:WIX\bin\candle.exe")) {
+              $wix = @(Get-ChildItem ([Environment]::GetEnvironmentVariable("ProgramFiles(x86)")) -Directory -Filter "WiX Toolset v3*" | Where-Object { Test-Path (Join-Path $_.FullName "bin\candle.exe") })
+              if ($wix.Count -ne 1) { throw "WiX Toolset v3 missing" }
+              "WIX=$($wix[0].FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
       - name: Compile
         shell: pwsh
         run: |
@@ -228,6 +248,61 @@ jobs:
           "Candidate only; unsigned; source: https://github.com/capskov/desktop/commit/${{ github.sha }}; original Nextcloud code GPL; shell integration and real-server installed-client validation pending." | Set-Content "$dest\CANDIDATE.txt"
 
 
+
+      - name: Build upstream WiX MSI candidate (CAP identity)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        shell: pwsh
+        run: |
+          $root = "${{ github.workspace }}"
+          $target = Join-Path $root "${{ env.CRAFT_TARGET }}"
+          $archive = Join-Path $target "build\nextcloud-client\archive"
+          $collect = Join-Path $root "cap-msi-collect"
+          $msiWork = Join-Path $root "cap-msi-work"
+          New-Item -ItemType Directory $collect,$msiWork -Force | Out-Null
+          # Upstream MSI uses a flat executable layout; retain tested Craft dependencies.
+          Copy-Item "$archive\bin\*" $collect -Recurse
+          foreach ($dir in @(Get-ChildItem $archive -Directory | Where-Object { $_.Name -notin @("bin","msi") })) {
+              Copy-Item $dir.FullName $collect -Recurse -Force
+          }
+          Copy-Item (Join-Path $archive "config\NextcloudCAP\sync-exclude.lst") (Join-Path $collect "sync-exclude.lst")
+          $icons = @(Get-ChildItem (Join-Path $target "build\nextcloud-client\work\build\src\gui") -Filter "Nextcloud.ico" -File -Recurse)
+          if ($icons.Count -lt 1) { throw "Built Nextcloud app icon missing" }
+          Copy-Item $icons[0].FullName (Join-Path $collect "Nextcloud.ico")
+          Copy-Item "$target\msi\*" $msiWork -Recurse
+          foreach ($required in @("OEM.wxi","Nextcloud.wxs","WinShellExt.wxs","NCMsiHelper64.dll","make-msi.bat","collect-transform.xsl")) {
+              if (!(Test-Path (Join-Path $msiWork $required))) { throw "Missing MSI build input: $required" }
+          }
+          $oem = Get-Content "$msiWork\OEM.wxi" -Raw
+          if (!$oem.Contains('Nextcloud CAP Edition') -or !$oem.Contains('DF9DB128-4344-5916-84AA-377E788960E7') -or !$oem.Contains('nextcloudcap.exe')) { throw "Incorrect MSI branding/identity" }
+          $bat = Get-Content "$msiWork\make-msi.bat" -Raw
+          $needle = "for /f %%i in ('uuidgen -c') do set PRODUCTCODE=%%i"
+          if (!$bat.Contains($needle)) { throw "Unexpected upstream product GUID generation" }
+          $bat = $bat.Replace($needle, "set PRODUCTCODE=$([guid]::NewGuid().ToString().ToUpperInvariant())")
+          Set-Content "$msiWork\make-msi.bat" -Value $bat -Encoding ascii
+          Push-Location $msiWork
+          & cmd.exe /d /c make-msi.bat $collect
+          $rc = $LASTEXITCODE
+          Pop-Location
+          if ($rc -ne 0) { throw "WiX build failed: $rc" }
+          $packages = @(Get-ChildItem $msiWork -Filter "*.msi" -File)
+          if ($packages.Count -ne 1) { throw "Expected unique CAP MSI candidate" }
+          $out = Join-Path $root "cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi"
+          Copy-Item $packages[0].FullName $out
+          "$((Get-FileHash $out -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $out -Leaf)" | Set-Content "$out.sha256" -Encoding ascii
+          Get-AuthenticodeSignature $out | Select-Object Status
+      - name: Retain unsigned MSI candidate for separate verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CAP-UNVALIDATED-MSI-test-only
+          path: |
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256
+            cap-candidate/COPYING*
+            cap-candidate/CANDIDATE.txt
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Retain unvalidated installer for CI diagnosis
         if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
         uses: actions/upload-artifact@v4
@@ -254,13 +329,17 @@ jobs:
               "HKLM:\Software\WOW6432Node\capskov\Nextcloud CAP Edition"
           )
           foreach ($key in $regKeys) {
-              if (Test-Path $key) { throw "Unexpected pre-existing CAP install registry key: $key" }
+              if (Test-Path $key) {
+                  $before = Get-ItemProperty $key
+                  if ($before.PSObject.Properties.Name -contains "Install_Dir") { throw "Unexpected pre-existing CAP install: $key" }
+              }
           }
           $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
           $paths = @(foreach ($key in $regKeys) {
               if (Test-Path $key) {
-                  $entry = Get-ItemProperty -Path $key -Name Install_Dir
+                  $entry = Get-ItemProperty -Path $key
+                  if (!($entry.PSObject.Properties.Name -contains "Install_Dir")) { continue }
                   Write-Host "CAP install key: $key -> $($entry.Install_Dir)"
                   $entry.Install_Dir
               }

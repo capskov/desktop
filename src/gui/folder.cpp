@@ -360,9 +360,21 @@ bool Folder::syncPaused() const
     return _definition.paused;
 }
 
+bool FolderDefinition::capSyncModesAvailable()
+{
+    // Explicit override remains available for diagnostic and fail-closed testing.
+    if (qEnvironmentVariableIsSet("CAP_EXPERIMENTAL_SYNC_MODES"))
+        return qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") == 1;
+#if defined(Q_OS_WIN) && CAP_GITHUB_UPDATES && CAP_WINDOWS_BRANDING
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool Folder::canSync() const
 {
-    if (_definition.isUploadOnly() && qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") != 1) {
+    if (_definition.isUploadOnly() && !FolderDefinition::capSyncModesAvailable()) {
         return false;
     }
 #ifdef Q_OS_MACOS

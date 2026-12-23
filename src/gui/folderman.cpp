@@ -1623,7 +1623,7 @@ QStringList FolderMan::findFileInLocalFolders(const QString &relPath, const Acco
 bool FolderMan::changeSyncDirection(Folder *folder, FolderDefinition::SyncDirection direction)
 {
     // Never change a live connection, virtual files or a partial local tree.
-    if (!folder || qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") != 1
+    if (!folder || !FolderDefinition::capSyncModesAvailable()
         || !folder->syncPaused() || folder->isBusy() || folder->etagJob()
         || folder->virtualFilesEnabled() || folder->isVfsOnOffSwitchPending()
         || _currentSyncFolder == folder || folder->syncDirection() == direction

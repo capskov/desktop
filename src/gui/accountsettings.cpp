@@ -785,11 +785,11 @@ void AccountSettings::slotCustomContextMenuRequested(const QPoint &pos)
 
     if (folder->isUploadOnly()) {
         const auto label = folder->syncDirection() == FolderDefinition::SyncDirection::UploadMirror
-            ? tr("Mode: upload mirror (experimental)") : tr("Mode: upload backup (experimental)");
+            ? tr("Mode: upload mirror") : tr("Mode: upload backup");
         menu->addAction(label)->setEnabled(false);
         menu->addSeparator();
     }
-    if (qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") == 1 && !folder->virtualFilesEnabled()) {
+    if (FolderDefinition::capSyncModesAvailable() && !folder->virtualFilesEnabled()) {
         auto *modeMenu = menu->addMenu(tr("Sync direction"));
         const auto modes = {
             qMakePair(FolderDefinition::SyncDirection::Bidirectional, tr("Bidirectional")),
