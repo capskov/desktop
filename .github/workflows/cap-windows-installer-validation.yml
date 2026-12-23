@@ -1,0 +1,108 @@
+name: CAP Windows candidate installer validation
+on:
+  push:
+    branches: [cap/one-way-sync]
+    paths:
+      - '.github/workflows/cap-windows-installer-validation.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        official: [false, true]
+    steps:
+      - name: Download exact unvalidated CI candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: CAP-UNVALIDATED-unsigned-test-only
+          path: cap-candidate
+          run-id: 51401485952
+          github-token: ${{ github.token }}
+      - name: Verify upstream coexistence fixture
+        if: matrix.official
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/nextcloud/desktop/releases/tags/v35.0.6"
+          $asset = @($release.assets | Where-Object { $_.name -match '^Nextcloud-35\.0\.6-x64\.msi$' })
+          if ($asset.Count -ne 1) { throw "Expected one official x64 MSI" }
+          $url = $asset[0].browser_download_url
+          if ($url -notlike 'https://github.com/nextcloud/desktop/releases/download/v35.0.6/*') { throw "Unexpected official installer URL" }
+          $msi = Join-Path $env:RUNNER_TEMP "official-nextcloud.msi"
+          Invoke-WebRequest -Uri $url -OutFile $msi
+          $signature = Get-AuthenticodeSignature $msi
+          $signature | Format-List Status,SignerCertificate
+          if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "Nextcloud") { throw "Official MSI signature not verified" }
+          $p = Start-Process msiexec.exe -ArgumentList "/i $msi /qn /norestart LAUNCH=0 SKIPAUTOUPDATE=1" -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { throw "Official test installation failed: $($p.ExitCode)" }
+          $official = Join-Path $env:ProgramFiles "Nextcloud\nextcloud.exe"
+          if (!(Test-Path $official)) { throw "Official installed binary missing" }
+          "CAP_OFFICIAL_PATH=$official" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CAP_OFFICIAL_SHA=$((Get-FileHash $official -Algorithm SHA256).Hash)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install candidate in clean disposable runner
+        shell: pwsh
+        run: |
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $digest = (Get-Content "$candidate.sha256" -Raw).Trim().Split(" ")[0]
+          if ((Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Artifact SHA256 mismatch" }
+          # NSIS MultiUser may replace /D during initialization. Verify the actual
+          # unique branded destination recorded by the installer in this clean VM.
+          $regKeys = @(
+              "HKCU:\Software\capskov\Nextcloud CAP Edition",
+              "HKLM:\Software\capskov\Nextcloud CAP Edition",
+              "HKLM:\Software\WOW6432Node\capskov\Nextcloud CAP Edition"
+          )
+          foreach ($key in $regKeys) {
+              if (Test-Path $key) {
+                  $before = Get-ItemProperty -Path $key
+                  Write-Host "Pre-existing CAP settings key: $key"
+                  if ($before.PSObject.Properties.Name -contains "Install_Dir") { throw "Unexpected pre-existing CAP install: $($before.Install_Dir)" }
+              }
+          }
+          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
+          $paths = @(foreach ($key in $regKeys) {
+              if (Test-Path $key) {
+                  $entry = Get-ItemProperty -Path $key
+                  if (!($entry.PSObject.Properties.Name -contains "Install_Dir")) { continue }
+                  Write-Host "CAP install key: $key -> $($entry.Install_Dir)"
+                  $entry.Install_Dir
+              }
+          }) | Select-Object -Unique
+          if (@($paths).Count -ne 1) { throw "Expected a unique CAP install destination" }
+          $install = [IO.Path]::GetFullPath(@($paths)[0])
+          if ((Split-Path $install -Leaf) -ne "Nextcloud CAP Edition") { throw "Unexpected CAP install path: $install" }
+          Get-ChildItem -Path $install -Force | Select-Object Name,Mode
+          Get-ChildItem -Path $install -Recurse -File -Filter "nextcloudcap*.exe" | Select-Object FullName,Length
+          $exe = Join-Path $install "bin\nextcloudcap.exe"
+          $cmd = Join-Path $install "bin\nextcloudcapcmd.exe"
+          if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing at $install" }
+          if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
+          (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
+          # Do not let the Craft build tree mask missing runtime DLLs in the installer.
+          $env:PATH = "$install\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $out = Join-Path $env:RUNNER_TEMP "cap-cmd-help.txt"
+          $err = Join-Path $env:RUNNER_TEMP "cap-cmd-help-error.txt"
+          $test = Start-Process -FilePath $cmd -ArgumentList "--help" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          $helpText = (Get-Content $out -Raw) + (Get-Content $err -Raw)
+          Write-Host $helpText
+          if ($test.ExitCode -ne 0 -or !$helpText.Contains("--experimental-upload-only") -or !$helpText.Contains("--experimental-upload-mirror")) { throw "Installed CLI smoke test failed" }
+          $uninstaller = Join-Path $install "uninstall.exe"
+          if (!(Test-Path $uninstaller)) { throw "Candidate uninstaller missing" }
+          $p = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate uninstall returned $($p.ExitCode)" }
+
+      - name: Verify official client was not overwritten or removed
+        if: matrix.official
+        shell: pwsh
+        run: |
+          if (!(Test-Path $env:CAP_OFFICIAL_PATH)) { throw "Official client removed" }
+          if ((Get-FileHash $env:CAP_OFFICIAL_PATH -Algorithm SHA256).Hash -ne $env:CAP_OFFICIAL_SHA) {
+              throw "Official executable modified"
+          }
+          Write-Host "Official client still installed, executable SHA256 unchanged"
