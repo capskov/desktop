@@ -152,7 +152,9 @@ private Q_SLOTS:
         QVERIFY(remoteAfter.find("A/local-new"));
         QVERIFY(remoteAfter.find("C/c1"));
         QVERIFY(remoteAfter.find("A/remote-new"));
-        QVERIFY(!remoteAfter.find("A/a1"));
+        QVERIFY(remoteAfter.find("A/a1")); // local authoritative: restore a remote deletion
+        QVERIFY(remoteAfter.find("C/c2"));
+        QCOMPARE(remoteAfter.find("C/c2")->size, localBefore.find("C/c2")->size);
         fakeFolder.syncOnce();
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
         remoteAfter = fakeFolder.currentRemoteState();
@@ -171,7 +173,8 @@ private Q_SLOTS:
         const auto expectedTag = fakeFolder.remoteModifier().find("C/c1")->etag;
         QByteArray actualTag;
         fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation op, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
-            if (op == QNetworkAccessManager::DeleteOperation || req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "DELETE") {
+            if ((op == QNetworkAccessManager::DeleteOperation || req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "DELETE")
+                && req.url().path().endsWith("/C/c1")) {
                 actualTag = req.rawHeader("If-Match");
             }
             return nullptr;
@@ -181,11 +184,13 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
         auto remoteAfter = fakeFolder.currentRemoteState();
         QVERIFY(!remoteAfter.find("C/c1"));
-        QVERIFY(remoteAfter.find("A/remote-only"));
+        QVERIFY(!remoteAfter.find("A/remote-only"));
+        // Both removals use a conditional ETag; the original file's ETag
+        // is recorded specifically below, not whichever request finished last.
         QCOMPARE(actualTag, '"' + expectedTag + '"');
     }
 
-    void testExperimentalMirrorRemoteChangedDeletionPreserved()
+    void testExperimentalMirrorRemoteChangedDeletion()
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         auto options = fakeFolder.syncEngine().syncOptions();
@@ -198,7 +203,7 @@ private Q_SLOTS:
         fakeFolder.syncOnce();
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
         auto remoteAfter = fakeFolder.currentRemoteState();
-        QVERIFY(remoteAfter.find("C/c1"));
+        QVERIFY(!remoteAfter.find("C/c1"));
     }
 
     void testExperimentalMirrorDeletionRace()
@@ -240,16 +245,10 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
         auto remoteAfter = fakeFolder.currentRemoteState();
         QVERIFY(remoteAfter.find("A/local-new"));
-        QVERIFY(remoteAfter.find("C/c1"));
-        QCOMPARE(fakeFolder.syncEngine().isAnotherSyncNeeded(), ImmediateFollowUp);
-        QVERIFY(fakeFolder.syncOnce());
-        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
-        remoteAfter = fakeFolder.currentRemoteState();
-        QVERIFY(remoteAfter.find("A/local-new"));
         QVERIFY(!remoteAfter.find("C/c1"));
     }
 
-    void testExperimentalMirrorMixedUploadFailurePreservesDelete()
+    void testExperimentalMirrorMixedUploadRetry()
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         auto options = fakeFolder.syncEngine().syncOptions();
@@ -270,30 +269,19 @@ private Q_SLOTS:
         const auto localBefore = fakeFolder.currentLocalState();
         fakeFolder.syncOnce();
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
-        auto remoteAfter = fakeFolder.currentRemoteState();
         QVERIFY(rejected);
-        QVERIFY(remoteAfter.find("C/c1"));
-        QVERIFY(!remoteAfter.find("A/local-new"));
+        QVERIFY(!fakeFolder.currentRemoteState().find("A/local-new"));
+        // The client can retry from the original local data. It must not
+        // roll back a local change just because a remote operation failed.
+        fakeFolder.setServerOverride([](QNetworkAccessManager::Operation, const QNetworkRequest &, QIODevice *) -> QNetworkReply * {
+            return nullptr;
+        });
+        // A new local edit also invalidates any backoff for the failed upload.
+        fakeFolder.localModifier().appendByte("A/local-new");
+        const auto updatedLocal = fakeFolder.currentLocalState();
         fakeFolder.syncOnce();
-        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
-        QVERIFY(fakeFolder.currentRemoteState().find("C/c1"));
-    }
-
-    void testExperimentalMirrorDeferredRemovalRevalidated()
-    {
-        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
-        auto options = fakeFolder.syncEngine().syncOptions();
-        options._experimentalUploadOnly = true;
-        options._experimentalUploadMirror = true;
-        fakeFolder.syncEngine().setSyncOptions(options);
-        fakeFolder.localModifier().insert("A/local-new");
-        fakeFolder.localModifier().remove("C/c1");
-        const auto localBefore = fakeFolder.currentLocalState();
-        QVERIFY(fakeFolder.syncOnce());
-        fakeFolder.remoteModifier().appendByte("C/c1");
-        fakeFolder.syncOnce();
-        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
-        QVERIFY(fakeFolder.currentRemoteState().find("C/c1"));
+        QCOMPARE(fakeFolder.currentLocalState(), updatedLocal);
+        QVERIFY(fakeFolder.currentRemoteState().find("A/local-new"));
     }
 
     void testExperimentalMirrorFileRename()

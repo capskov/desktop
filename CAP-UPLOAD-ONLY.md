@@ -118,3 +118,19 @@ Regular-file MOVE is now experimental for mirror only. It requires the previous 
 ## Ordered mixed operations experiment
 
 The disposable Nextcloud 35.0.4 DAV integration job verifies stale conditional PUT, DELETE and MOVE rejection and destination overwrite refusal (run 51305365396). Mixed mirror batches now defer regular-file deletions until non-deleting operations complete. Fresh discovery and conditional remote identity checks are required again; error/conflict batches fail closed. Directory deletion and mode transitions remain incomplete. This change requires the complete CI and additional real-client tests before deployment.
+
+
+## Confirmed simplified semantics (2026-12-23 18:40)
+
+Both one-way modes treat the local PC as source of truth. Upload/overwrite
+same-name files through normal WebDAV, including after remote edits or removal.
+Backup preserves absent-on-PC server entries; strict mirror removes them,
+including entries not present in the prior journal. Standard server version
+history and trash remain in use. No download or local mutation. A failed
+or interrupted operation should be retried from a fresh listing, not
+treated as a conflict requiring routine decisions. A missing, unreadable
+or incomplete source must not be interpreted as an empty folder.
+Initial enablement/mode switching must clearly warn prior to server deletion.
+The experimental implementation currently addresses regular-file decisions;
+directory deletion and type changes still need verification. Real Versions
+and directory conditional preconditions are now part of disposable CI.

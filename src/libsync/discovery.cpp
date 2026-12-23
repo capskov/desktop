@@ -614,22 +614,18 @@ void ProcessDirectoryJob::processFile(PathTuple path,
                            << " | live photo: " << dbEntry._isLivePhoto << "//" << serverEntry.isLivePhoto
                            << " | metadata missing: /" << localEntry.isMetadataMissing << '/';
 
-    // Only files previously observed locally in this mode's journal can be
-    // deletion candidates. Never recurse into missing directories or delete
-    // server-only files. Even if a remote listing is cached, the DELETE uses
-    // a conditional request against the recorded ETag.
+    // A complete local listing, never a missing or unreadable listing, is
+    // the source of truth. Backup ignores remote-only entries; strict mirror
+    // submits remote-only regular files for conditional removal.
     if (_discoveryData->_syncOptions._experimentalUploadOnly
-        && !localEntry.isValid() && _queryLocal != ParentNotChanged) {
-        const auto knownFile = _discoveryData->_syncOptions._experimentalUploadMirror
-            && _queryLocal == NormalQuery && dbEntry.isValid()
-            && dbEntry._type == ItemTypeFile && !dbEntry.isE2eEncrypted()
-            && !dbEntry._etag.isEmpty() && dbEntry._etag != "empty_etag"
-            && !dbEntry._fileId.isEmpty()
-            && (serverEntry.isValid()
-                ? !serverEntry.isDirectory && !serverEntry.isE2eEncrypted()
-                    && serverEntry.etag == dbEntry._etag && serverEntry.fileId == dbEntry._fileId
-                : _queryServer == ParentNotChanged);
-        if (!knownFile) {
+        && !localEntry.isValid() && _queryLocal != ParentNotChanged
+        && localEntry.type != ItemTypeSkipError) {
+        const bool remoteFile = serverEntry.isValid()
+            ? !serverEntry.isDirectory && !serverEntry.isE2eEncrypted()
+            : _queryServer == ParentNotChanged && dbEntry.isValid()
+                && dbEntry._type == ItemTypeFile && !dbEntry.isE2eEncrypted();
+        if (!_discoveryData->_syncOptions._experimentalUploadMirror
+            || _queryLocal != NormalQuery || !remoteFile) {
             return;
         }
     }
@@ -903,6 +899,12 @@ void ProcessDirectoryJob::processFileAnalyzeRemoteInfo(const SyncFileItemPtr &it
         // that we no longer need a scheduled sync run for this file
 
         _discoveryData->_filesUnscheduleSync.append(path._original);
+    }
+
+    if (_discoveryData->_syncOptions._experimentalUploadOnly && !serverEntry.isDirectory
+        && (!localEntry.isValid() || localEntry.type == ItemTypeFile)) {
+        processFileAnalyzeLocalInfo(item, path, localEntry, serverEntry, dbEntry, _queryServer);
+        return;
     }
 
     // The file is known in the db already
@@ -1416,6 +1418,65 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
         item->_status = SyncFileItem::SoftError;
         item->_errorString = tr("Could not read local file. It will be checked again on a later sync.");
         Q_EMIT _discoveryData->itemDiscovered(item);
+        return;
+    }
+
+    if (_discoveryData->_syncOptions._experimentalUploadOnly
+        && _queryLocal == NormalQuery
+        && !item->isEncrypted()
+        && (!localEntry.isValid() || localEntry.type == ItemTypeFile)
+        && !(serverEntry.isValid() && serverEntry.isDirectory)
+        && !(_queryServer == ParentNotChanged && dbEntry.isDirectory())
+        && !(localEntry.isValid() && noServerEntry && !dbEntry.isValid())) {
+        // Both modes are PC-authoritative. Reuse normal conditional WebDAV
+        // upload/versioning; the only difference is whether remote-only
+        // files are preserved (backup) or removed (mirror).
+        if (!localEntry.isValid()) {
+            if (!_discoveryData->_syncOptions._experimentalUploadMirror || noServerEntry) {
+                return;
+            }
+            if (item->_etag.isEmpty() || item->_etag == "empty_etag" || item->_fileId.isEmpty()) {
+                item->_instruction = CSYNC_INSTRUCTION_ERROR;
+                item->_errorString = tr("Mirror: cannot identify remote file for deletion.");
+            } else {
+                item->_instruction = CSYNC_INSTRUCTION_REMOVE;
+                item->_direction = SyncFileItem::Up;
+            }
+            item->_type = ItemTypeFile;
+            finalize();
+            return;
+        }
+
+        item->_inode = localEntry.inode;
+        item->_type = ItemTypeFile;
+        item->_size = localEntry.size;
+        item->_modtime = localEntry.modtime;
+
+        const bool unchanged = dbEntry.isValid() && !dbEntry.isDirectory()
+            && dbEntry._modtime == localEntry.modtime && dbEntry._fileSize == localEntry.size
+            && (!serverEntry.isValid() || (dbEntry._etag == serverEntry.etag
+                && dbEntry._fileId == serverEntry.fileId));
+        bool matchingBaseline = !dbEntry.isValid() && serverEntry.isValid()
+            && serverEntry.size == localEntry.size && serverEntry.modtime == localEntry.modtime;
+        if (matchingBaseline && !serverEntry.checksumHeader.isEmpty()) {
+            matchingBaseline = computeLocalChecksum(serverEntry.checksumHeader, _discoveryData->_localDir + path._local, item)
+                && item->_checksumHeader == serverEntry.checksumHeader;
+        }
+        if (noServerEntry) {
+            item->_instruction = CSYNC_INSTRUCTION_NEW;
+            item->_direction = SyncFileItem::Up;
+            item->_checksumHeader.clear();
+        } else if (unchanged || matchingBaseline) {
+            item->_instruction = matchingBaseline || dbEntry._inode != localEntry.inode
+                ? CSYNC_INSTRUCTION_UPDATE_METADATA : CSYNC_INSTRUCTION_NONE;
+            item->_direction = SyncFileItem::Down;
+        } else {
+            item->_instruction = CSYNC_INSTRUCTION_SYNC;
+            item->_direction = SyncFileItem::Up;
+            item->_checksumHeader.clear();
+        }
+        _childModified |= item->_direction == SyncFileItem::Up;
+        finalize();
         return;
     }
 
@@ -2623,7 +2684,14 @@ void ProcessDirectoryJob::startAsyncLocalQuery()
         _discoveryData->_currentlyActiveJobs--;
         _pendingAsyncJobs--;
 
-        if (_dirItem) {
+        if (_discoveryData->_syncOptions._experimentalUploadMirror) {
+            // An unreadable local folder is not an empty local folder.
+            // Fail discovery before any mirror deletion can propagate.
+            if (_serverJob) {
+                _serverJob->abort();
+            }
+            Q_EMIT _discoveryData->fatalError(msg, ErrorCategory::GenericError);
+        } else if (_dirItem) {
             _dirItem->_instruction = CSYNC_INSTRUCTION_IGNORE;
             _dirItem->_errorString = msg;
             Q_EMIT this->finished();
