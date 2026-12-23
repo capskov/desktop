@@ -134,3 +134,5 @@ Initial enablement/mode switching must clearly warn prior to server deletion.
 The experimental implementation currently addresses regular-file decisions;
 directory deletion and type changes still need verification. Real Versions
 and directory conditional preconditions are now part of disposable CI.
+
+Real server CI run 51312764781 observed a same-timestamp overwrite returning the same ETag. Tests now separate writes by over two seconds to exercise distinct modification ticks. Conditional requests are useful for normal retries, not a proof of collision-free concurrent content identity.

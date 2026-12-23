@@ -43,6 +43,10 @@ def test():
     b = "cap-conditional/dest"
     request("PUT", a, {201}, b"a", **{"If-None-Match": "*"})
     v1 = etag(a)
+    # A same-timestamp overwrite was observed to retain the ETag on one
+    # run. Exercise a distinct server modification tick; ETag alone is
+    # not a cryptographic content identity for simultaneous writes.
+    time.sleep(2.1)
     request("PUT", a, {204}, b"bb", **{"If-Match": v1})
     v2 = etag(a)
     assert v1 != v2
@@ -77,6 +81,7 @@ def test_versions():
                    Depth="0", **{"Content-Type": "application/xml"})
     file_id = ET.fromstring(data).find(".//{http://owncloud.org/ns}fileid").text
     assert file_id and file_id.isdigit()
+    time.sleep(2.1)
     request("PUT", path, {204}, b"PC version", **{"If-Match": etag(path)})
     base = "http://127.0.0.1:8080"
     versions = "/remote.php/dav/versions/cap-ci/versions/" + file_id
@@ -94,6 +99,7 @@ def test_directory_preconditions():
     folder = "cap-conditional/remote-dir"
     request("MKCOL", folder, {201})
     old_tag = etag(folder)
+    time.sleep(2.1)
     request("PUT", folder + "/new", {201}, b"document")
     assert etag(folder) != old_tag
     request("DELETE", folder, {412}, **{"If-Match": old_tag})

@@ -145,7 +145,7 @@ private Q_SLOTS:
         fakeFolder.remoteModifier().insert("A/remote-new");
         fakeFolder.remoteModifier().remove("A/a1");
         fakeFolder.remoteModifier().appendByte("C/c2");
-        const auto localBefore = fakeFolder.currentLocalState();
+        auto localBefore = fakeFolder.currentLocalState();
         fakeFolder.syncOnce();
         QCOMPARE(fakeFolder.currentLocalState(), localBefore);
         auto remoteAfter = fakeFolder.currentRemoteState();
