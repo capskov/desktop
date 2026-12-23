@@ -592,6 +592,8 @@ void SyncEngine::startSync()
     _hasNoneFiles = false;
     _hasRemoveFile = false;
     _uploadOnlySkippedConflict = false;
+    _mirrorDeferredRemovePaths.clear();
+    _mirrorUploadPhaseFailed = false;
     _seenConflictFiles.clear();
 
     _progressInfo->reset();
@@ -970,6 +972,9 @@ void SyncEngine::setNetworkLimits(int upload, int download)
 
 void SyncEngine::slotItemCompleted(const SyncFileItemPtr &item, const ErrorCategory category)
 {
+    if (!_mirrorDeferredRemovePaths.isEmpty() && item->_status != SyncFileItem::Success) {
+        _mirrorUploadPhaseFailed = true;
+    }
     _progressInfo->setProgressComplete(*item);
 
     Q_EMIT transmissionProgress(*_progressInfo);
@@ -986,6 +991,17 @@ void SyncEngine::slotPropagationFinished(OCC::SyncFileItem::Status status)
 
     if ((status == SyncFileItem::Success || status == SyncFileItem::BlacklistedError) && _discoveryPhase) {
         _journal->setDataFingerprint(_discoveryPhase->_dataFingerprint);
+    }
+
+    if (!_mirrorDeferredRemovePaths.isEmpty()) {
+        // Never carry a stale destructive job into the following propagation.
+        // Force fresh remote discovery, even if a parent ETag was cached.
+        for (const auto &path : std::as_const(_mirrorDeferredRemovePaths)) {
+            _journal->schedulePathForRemoteDiscovery(path.toUtf8());
+        }
+        if (status == SyncFileItem::Success && !_mirrorUploadPhaseFailed && !_uploadOnlySkippedConflict) {
+            _anotherSyncNeeded = ImmediateFollowUp;
+        }
     }
 
     conflictRecordMaintenance();
@@ -1161,13 +1177,34 @@ void SyncEngine::finishSync()
         const auto hasRemove = std::any_of(_syncItems.cbegin(), _syncItems.cend(), [](const auto &item) {
             return item->_instruction == CSYNC_INSTRUCTION_REMOVE;
         });
+        const auto hasErrors = std::any_of(_syncItems.cbegin(), _syncItems.cend(), [](const auto &item) {
+            return item->_instruction == CSYNC_INSTRUCTION_IGNORE || item->_instruction == CSYNC_INSTRUCTION_ERROR;
+        });
+        if (hasRemove && (hasErrors || _uploadOnlySkippedConflict)) {
+            Q_EMIT syncError(tr("Experimental mirror: deletion with unresolved conflicts requires review; no changes propagated."), ErrorCategory::GenericError);
+            finalize(false);
+            return;
+        }
         const auto hasOtherChanges = std::any_of(_syncItems.cbegin(), _syncItems.cend(), [](const auto &item) {
             return item->_instruction != CSYNC_INSTRUCTION_REMOVE && item->_instruction != CSYNC_INSTRUCTION_NONE;
         });
-        if (hasRemove && (hasOtherChanges || _uploadOnlySkippedConflict)) {
-            Q_EMIT syncError(tr("Experimental mirror: mixed upload/delete or conflicts require review; no changes propagated."), ErrorCategory::GenericError);
-            finalize(false);
-            return;
+        if (hasRemove && hasOtherChanges) {
+            // Upload (and guarded regular-file MOVE) first. The next full
+            // discovery may delete only still-missing, unchanged known files.
+            // A failed or interrupted upload must leave the old remote copy.
+            for (const auto &item : std::as_const(_syncItems)) {
+                if (item->_instruction == CSYNC_INSTRUCTION_REMOVE) {
+                    _mirrorDeferredRemovePaths.append(item->_originalFile);
+                }
+            }
+            _syncItems.erase(std::remove_if(_syncItems.begin(), _syncItems.end(), [](const auto &item) {
+                return item->_instruction == CSYNC_INSTRUCTION_REMOVE;
+            }), _syncItems.end());
+            _progressInfo->reset();
+            for (const auto &item : std::as_const(_syncItems)) {
+                _progressInfo->adjustTotalsForFile(*item);
+            }
+            qCInfo(lcEngine) << "Mirror: deferring deletions to fresh discovery after upload" << _mirrorDeferredRemovePaths.size();
         }
     }
     Q_ASSERT(std::is_sorted(_syncItems.begin(), _syncItems.end()));

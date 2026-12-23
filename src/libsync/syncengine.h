@@ -377,6 +377,10 @@ private:
     // true if there is at leasr one file with instruction REMOVE
     bool _hasRemoveFile = false;
     bool _uploadOnlySkippedConflict = false;
+    // A mixed mirror pass first propagates non-deleting changes. The
+    // deletion candidates remain in the journal for fresh discovery.
+    QStringList _mirrorDeferredRemovePaths;
+    bool _mirrorUploadPhaseFailed = false;
 
     // If ignored files should be ignored
     bool _ignore_hidden_files = false;

@@ -226,6 +226,76 @@ private Q_SLOTS:
         QVERIFY(rejected);
     }
 
+    void testExperimentalMirrorMixedChanges()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().insert("A/local-new");
+        fakeFolder.localModifier().remove("C/c1");
+        const auto localBefore = fakeFolder.currentLocalState();
+        QVERIFY(fakeFolder.syncOnce());
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("A/local-new"));
+        QVERIFY(remoteAfter.find("C/c1"));
+        QCOMPARE(fakeFolder.syncEngine().isAnotherSyncNeeded(), ImmediateFollowUp);
+        QVERIFY(fakeFolder.syncOnce());
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("A/local-new"));
+        QVERIFY(!remoteAfter.find("C/c1"));
+    }
+
+    void testExperimentalMirrorMixedUploadFailurePreservesDelete()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().insert("A/local-new");
+        fakeFolder.localModifier().remove("C/c1");
+        bool rejected = false;
+        fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation op, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
+            if ((op == QNetworkAccessManager::PutOperation || req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "PUT")
+                && req.url().path().endsWith("/A/local-new")) {
+                rejected = true;
+                return new FakeErrorReply(op, req, this, 412);
+            }
+            return nullptr;
+        });
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(rejected);
+        QVERIFY(remoteAfter.find("C/c1"));
+        QVERIFY(!remoteAfter.find("A/local-new"));
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        QVERIFY(fakeFolder.currentRemoteState().find("C/c1"));
+    }
+
+    void testExperimentalMirrorDeferredRemovalRevalidated()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().insert("A/local-new");
+        fakeFolder.localModifier().remove("C/c1");
+        const auto localBefore = fakeFolder.currentLocalState();
+        QVERIFY(fakeFolder.syncOnce());
+        fakeFolder.remoteModifier().appendByte("C/c1");
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        QVERIFY(fakeFolder.currentRemoteState().find("C/c1"));
+    }
+
     void testExperimentalMirrorFileRename()
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
