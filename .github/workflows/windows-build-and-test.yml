@@ -177,6 +177,8 @@ jobs:
           $blueprint = $blueprints[0].FullName
           Write-Host "CAP package blueprint: $blueprint"
           $source = Get-Content $blueprint -Raw
+          # Upstream blueprint uses os.path in createPackage without importing os.
+          $source = "import os" + [Environment]::NewLine + $source
           $source = $source.Replace('self.defines["appname"] = "nextcloud"', 'self.defines["appname"] = "nextcloudcap"')
           $source = $source.Replace('self.defines["company"] = "Nextcloud GmbH"', 'self.defines["company"] = "capskov"')
           $replacement = @(
@@ -225,6 +227,8 @@ jobs:
           if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing" }
           if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
           (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
+          # Do not let the Craft build tree mask missing runtime DLLs in the installer.
+          $env:PATH = "$install\bin;$env:SystemRoot\System32;$env:SystemRoot"
           $out = Join-Path $env:RUNNER_TEMP "cap-cmd-help.txt"
           $err = Join-Path $env:RUNNER_TEMP "cap-cmd-help-error.txt"
           $test = Start-Process -FilePath $cmd -ArgumentList "--help" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
