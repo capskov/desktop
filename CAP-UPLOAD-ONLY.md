@@ -176,3 +176,19 @@ the PC is unchanged. This is a rare two-pass case, not a second transport
 implementation. Fake-engine checks cover both swaps and backup retention.
 The disposable real DAV job tests normal trash payloads and sibling
 scope. Windows integration and release verification still pending.
+
+
+## Windows identity and updater preflight
+
+Linux/real DAV run 51338961746 passed (all 106 suites and old file/folder
+payloads in the native trash). Windows run 51333013997 compiled and passed
+103 of 104 suites, including sync and folder tests, but UpdaterTest failed
+without visible assertion text. The next Windows run explicitly captures
+the Qt test text report. Added a CAP passive notification test that checks
+a newer manifest with a hostile redirect cannot redirect the user away
+from the fork or initiate an installer. Initial Windows brand and numeric
+version are now set to Nextcloud CAP Edition / 35.0.6-cap.1 (35.0.6.1).
+Distinct application/config/executable, URI and Windows shell/installer
+IDs are preliminary, not proof of coexistence until the packaged
+installer is independently exercised. The upstream icon and license
+remain. No installer published.

@@ -144,7 +144,13 @@ jobs:
 
               $binFolder = "$buildFolder\bin"
 
-              & ctest --output-on-failure --timeout 300
+              # Qt GUI-subsystem tests can exit without emitting CTest stdout.
+            # Capture the exact failing assertions to a text report.
+            $report = Join-Path $buildFolder "cap-updater-test.txt"
+            $process = Start-Process -FilePath "$binFolder\UpdaterTest.exe" -ArgumentList @("-o", "$report,txt") -Wait -PassThru -WorkingDirectory $binFolder
+            if (Test-Path $report) { Get-Content $report }
+            if ($process.ExitCode -ne 0) { Write-Host "Updater diagnostic exit code $($process.ExitCode)" }
+            & ctest --output-on-failure --timeout 300
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           

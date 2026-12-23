@@ -25,6 +25,18 @@ if(CAP_GITHUB_UPDATES)
 else()
     set(APPLICATION_UPDATE_URL "https://updates.nextcloud.org/client/" CACHE STRING "URL for updater" )
 endif()
+# CAP's initial Windows package has a distinct app/config identity. The
+# upstream icon and attribution are retained, but it must not replace the
+# official client's configuration, executable, or installer registration.
+option(CAP_WINDOWS_BRANDING "Use isolated CAP Windows application identity" ON)
+if(WIN32 AND CAP_GITHUB_UPDATES AND CAP_WINDOWS_BRANDING)
+    set(APPLICATION_NAME "Nextcloud CAP Edition")
+    set(APPLICATION_SHORTNAME "NextcloudCAP")
+    set(APPLICATION_EXECUTABLE "nextcloudcap")
+    set(APPLICATION_CONFIG_NAME "nextcloudcap")
+    set(APPLICATION_ICON_NAME "Nextcloud")
+    set(APPLICATION_VENDOR "capskov")
+endif()
 set(APPLICATION_SPARKLE_PUBLIC_ED_KEY "c3RcfDWDayvsYSZW8FhZN1UOJhvPVN30zleb4zOqbtU=" CACHE STRING "Base64-encoded Sparkle EdDSA public key for macOS updates")
 set( APPLICATION_HELP_URL   "" CACHE STRING "URL for the help menu" )
 
@@ -89,8 +101,15 @@ set( APPLICATION_SERVER_URL "" CACHE STRING "URL for the server to use. If enter
 set( APPLICATION_SERVER_URL_ENFORCE ON ) # If set and APPLICATION_SERVER_URL is defined, the server can only connect to the pre-defined URL
 set( APPLICATION_REV_DOMAIN "com.nextcloud.desktopclient" )
 set( APPLICATION_REV_DOMAIN_DBUS "desktopclient.nextcloud.com" )
+if(WIN32 AND CAP_GITHUB_UPDATES AND CAP_WINDOWS_BRANDING)
+    set(APPLICATION_REV_DOMAIN "com.capskov.nextcloudcap")
+    set(APPLICATION_REV_DOMAIN_DBUS "desktopclient.capskov.github.com")
+endif()
 set( DEVELOPMENT_TEAM "NKUJUXUJ3B" CACHE STRING "Apple Development Team ID" )
 set( APPLICATION_VIRTUALFILE_SUFFIX "nextcloud" CACHE STRING "Virtual file suffix (not including the .)")
+if(WIN32 AND CAP_GITHUB_UPDATES AND CAP_WINDOWS_BRANDING)
+    set(APPLICATION_VIRTUALFILE_SUFFIX "nextcloudcap" CACHE STRING "CAP virtual file suffix" FORCE)
+endif()
 set( APPLICATION_OCSP_STAPLING_ENABLED OFF )
 set( APPLICATION_FORBID_BAD_SSL OFF )
 
@@ -147,6 +166,16 @@ if(WIN32)
 
     # UpgradeCode (without brackets) of a legacy MSI product to replace set via brander
     set( WIN_MSI_LEGACY_UPGRADE_CODE         "" )
+
+    if(CAP_GITHUB_UPDATES AND CAP_WINDOWS_BRANDING)
+        set(WIN_SHELLEXT_CONTEXT_MENU_GUID "{8D9C23AF-02F6-55C1-A629-8FECDEE5E5E7}")
+        set(WIN_SHELLEXT_OVERLAY_GUID_ERROR "{53952131-A420-511A-A45E-D95180A8C0E1}")
+        set(WIN_SHELLEXT_OVERLAY_GUID_OK "{EE062EDF-8698-5986-BD08-0ECEB87B5357}")
+        set(WIN_SHELLEXT_OVERLAY_GUID_OK_SHARED "{C5340A21-AFE9-5ABF-B276-FC6BCC6BE893}")
+        set(WIN_SHELLEXT_OVERLAY_GUID_SYNC "{7BA13C46-280C-5872-8FA2-F41B323E4A58}")
+        set(WIN_SHELLEXT_OVERLAY_GUID_WARNING "{C7B72D4B-FD05-5061-9EEC-70FE12BCD2AC}")
+        set(WIN_MSI_UPGRADE_CODE "DF9DB128-4344-5916-84AA-377E788960E7")
+    endif()
 
     # Windows build options
     option( BUILD_WIN_MSI "Build MSI scripts and helper DLL" OFF )

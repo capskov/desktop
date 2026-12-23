@@ -136,6 +136,39 @@ private Q_SLOTS:
     }
 
 #ifdef HAVE_QHTTPSERVER
+    void testCapPassiveNoticeDoesNotDownload()
+    {
+#if CAP_GITHUB_UPDATES
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QVERIFY(ConfigFile::setConfDir(tempDir.path()));
+        QHttpServer httpServer;
+        httpServer.route("/manifest.xml", [](QHttpServerResponder &responder) {
+            QHttpHeaders headers;
+            headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/xml"_ba);
+            responder.write(QByteArrayLiteral("<owncloudclient><version>99.0.0.1</version>"
+                "<versionstring>Release</versionstring><downloadurl>https://example.invalid/installer.msi</downloadurl>"
+                "<web>https://example.invalid/official</web></owncloudclient>"), headers);
+        });
+        QTcpServer tcpServer;
+        QVERIFY(tcpServer.listen(QHostAddress::LocalHost));
+        QVERIFY(httpServer.bind(&tcpServer));
+        const auto url = QUrl("http://127.0.0.1:%1/manifest.xml"_L1.arg(tcpServer.serverPort()));
+        PassiveUpdateNotifier updater(url);
+        QSignalSpy notice(&updater, &OCUpdater::newUpdateAvailable);
+        updater.checkForUpdate();
+        QTRY_COMPARE_WITH_TIMEOUT(notice.size(), 1, 10000);
+        QCOMPARE(notice.first().at(2).toUrl(), QUrl(QStringLiteral("https://github.com/capskov/desktop/releases")));
+        QCOMPARE(updater.downloadState(), int(OCUpdater::UpdateOnlyAvailableThroughSystem));
+        QVERIFY(!updater.performUpdate());
+        QVERIFY(!updater.handleStartup());
+        QSettings settings(ConfigFile().configFile(), QSettings::IniFormat);
+        QVERIFY(settings.value("Updater/updateAvailable").toString().isEmpty());
+#else
+        QSKIP("CAP update channel is not enabled");
+#endif
+    }
+
     void testUpdaterDownloadRedirect()
     {
         QTemporaryDir tempDir;
