@@ -19,9 +19,9 @@ jobs:
       - name: Download exact unvalidated CI candidate
         uses: actions/download-artifact@v4
         with:
-          name: CAP-UNVALIDATED-unsigned-test-only
+          name: CAP-UNVALIDATED-MSI-test-only
           path: cap-candidate
-          run-id: 51401485952
+          run-id: 51431982283
           github-token: ${{ github.token }}
       - name: Verify upstream coexistence fixture
         if: matrix.official
@@ -39,60 +39,82 @@ jobs:
           $official = Join-Path $env:ProgramFiles "Nextcloud\nextcloud.exe"
           if (!(Test-Path $official)) { throw "Official installed binary missing" }
           "CAP_OFFICIAL_PATH=$official" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $officialShell = @(Get-ChildItem "HKLM:\SOFTWARE\Classes\CLSID" -ErrorAction SilentlyContinue | ForEach-Object {
+              $key = Join-Path $_.PSPath "InprocServer32"
+              if (Test-Path $key) {
+                  $v = (Get-Item $key).GetValue("")
+                  if ($v -and $v.ToString().Contains((Split-Path $official -Parent) + "\")) { "$($_.PSChildName)|$v" }
+              }
+          })
+          if (!$officialShell.Count) { throw "Official shell fixture missing" }
+          $officialShell | Set-Content "$env:RUNNER_TEMP\official-shell.txt"
           "CAP_OFFICIAL_SHA=$((Get-FileHash $official -Algorithm SHA256).Hash)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install candidate in clean disposable runner
         shell: pwsh
         run: |
-          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi"
           $digest = (Get-Content "$candidate.sha256" -Raw).Trim().Split(" ")[0]
           if ((Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Artifact SHA256 mismatch" }
-          # NSIS MultiUser may replace /D during initialization. Verify the actual
-          # unique branded destination recorded by the installer in this clean VM.
-          $regKeys = @(
-              "HKCU:\Software\capskov\Nextcloud CAP Edition",
-              "HKLM:\Software\capskov\Nextcloud CAP Edition",
-              "HKLM:\Software\WOW6432Node\capskov\Nextcloud CAP Edition"
-          )
-          foreach ($key in $regKeys) {
-              if (Test-Path $key) {
-                  $before = Get-ItemProperty -Path $key
-                  Write-Host "Pre-existing CAP settings key: $key"
-                  if ($before.PSObject.Properties.Name -contains "Install_Dir") { throw "Unexpected pre-existing CAP install: $($before.Install_Dir)" }
-              }
+          $install = Join-Path $env:ProgramFiles "Nextcloud CAP Edition"
+          if (Test-Path $install) { throw "Unexpected prior CAP installation" }
+          $log = Join-Path $env:RUNNER_TEMP "cap-msi-install.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$candidate`" /qn /norestart LAUNCH=0 SKIPAUTOUPDATE=0 /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { Get-Content $log -Tail 100; throw "MSI install failed: $($p.ExitCode)" }
+          function ShellRegistrations($root) {
+              $rows = @(Get-ChildItem "HKLM:\SOFTWARE\Classes\CLSID" -ErrorAction SilentlyContinue | ForEach-Object {
+                  $key = Join-Path $_.PSPath "InprocServer32"
+                  if (Test-Path $key) {
+                      $v = (Get-Item $key).GetValue("")
+                      if ($v -and $v.ToString().IndexOf(($root.TrimEnd("\") + "\"),[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                          "$($_.PSChildName)|$v"
+                      }
+                  }
+              })
+              return ($rows | Sort-Object)
           }
-          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
-          $paths = @(foreach ($key in $regKeys) {
-              if (Test-Path $key) {
-                  $entry = Get-ItemProperty -Path $key
-                  if (!($entry.PSObject.Properties.Name -contains "Install_Dir")) { continue }
-                  Write-Host "CAP install key: $key -> $($entry.Install_Dir)"
-                  $entry.Install_Dir
-              }
-          }) | Select-Object -Unique
-          if (@($paths).Count -ne 1) { throw "Expected a unique CAP install destination" }
-          $install = [IO.Path]::GetFullPath(@($paths)[0])
-          if ((Split-Path $install -Leaf) -ne "Nextcloud CAP Edition") { throw "Unexpected CAP install path: $install" }
-          Get-ChildItem -Path $install -Force | Select-Object Name,Mode
-          Get-ChildItem -Path $install -Recurse -File -Filter "nextcloudcap*.exe" | Select-Object FullName,Length
-          $exe = Join-Path $install "bin\nextcloudcap.exe"
-          $cmd = Join-Path $install "bin\nextcloudcapcmd.exe"
+          $exe = Join-Path $install "nextcloudcap.exe"
+          $cmd = Join-Path $install "nextcloudcapcmd.exe"
           if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing at $install" }
-          if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
           (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
-          # Do not let the Craft build tree mask missing runtime DLLs in the installer.
-          $env:PATH = "$install\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          if ((Get-Item $exe).VersionInfo.ProductName -notmatch "CAP Edition") { throw "Wrong installed product identity" }
+          $uri = (Get-Item "HKLM:\SOFTWARE\Classes\nccap\shell\open\command").GetValue("")
+          if (!$uri.Contains($exe)) { throw "CAP URI handler has wrong target" }
+          $shell = @(ShellRegistrations $install)
+          $shell | Write-Host
+          if (!$shell.Count) { throw "Explorer shell registrations missing" }
+          foreach ($dll in @("NCOverlays.dll","CfApiShellExtensions.dll","nextcloudcapsync_vfs_cfapi.dll")) {
+              if (!(Get-ChildItem $install -Recurse -File -Filter $dll)) { throw "Missing native shell/VFS DLL $dll" }
+          }
+          if ($env:CAP_OFFICIAL_PATH) {
+              $officialRoot = Split-Path $env:CAP_OFFICIAL_PATH -Parent
+              $old = Get-Content "$env:RUNNER_TEMP\official-shell.txt"
+              $new = @(ShellRegistrations $officialRoot)
+              if (Compare-Object ($old | Sort-Object) $new) { throw "Official COM registrations changed during CAP installation" }
+              $officialUri = (Get-Item "HKLM:\SOFTWARE\Classes\nc\shell\open\command").GetValue("")
+              if (!$officialUri.Contains($env:CAP_OFFICIAL_PATH)) { throw "Original URI target changed" }
+          }
+          $env:PATH = "$install;$env:SystemRoot\System32;$env:SystemRoot"
           $out = Join-Path $env:RUNNER_TEMP "cap-cmd-help.txt"
           $err = Join-Path $env:RUNNER_TEMP "cap-cmd-help-error.txt"
           $test = Start-Process -FilePath $cmd -ArgumentList "--help" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
           $helpText = (Get-Content $out -Raw) + (Get-Content $err -Raw)
           Write-Host $helpText
           if ($test.ExitCode -ne 0 -or !$helpText.Contains("--experimental-upload-only") -or !$helpText.Contains("--experimental-upload-mirror")) { throw "Installed CLI smoke test failed" }
-          $uninstaller = Join-Path $install "uninstall.exe"
-          if (!(Test-Path $uninstaller)) { throw "Candidate uninstaller missing" }
-          $p = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Candidate uninstall returned $($p.ExitCode)" }
+          $log = Join-Path $env:RUNNER_TEMP "cap-msi-uninstall.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$candidate`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { Get-Content $log -Tail 100; throw "MSI uninstall failed: $($p.ExitCode)" }
+          if ((Test-Path $exe) -or (Test-Path "HKLM:\SOFTWARE\Classes\nccap\shell\open\command")) { throw "CAP remnants after uninstall" }
+          if (@(ShellRegistrations $install).Count) { throw "CAP shell references remain after uninstall" }
+          if ($env:CAP_OFFICIAL_PATH) {
+              $officialRoot = Split-Path $env:CAP_OFFICIAL_PATH -Parent
+              $old = Get-Content "$env:RUNNER_TEMP\official-shell.txt"
+              $new = @(ShellRegistrations $officialRoot)
+              if (Compare-Object ($old | Sort-Object) $new) { throw "Official COM registrations changed during CAP installation" }
+              $officialUri = (Get-Item "HKLM:\SOFTWARE\Classes\nc\shell\open\command").GetValue("")
+              if (!$officialUri.Contains($env:CAP_OFFICIAL_PATH)) { throw "Original URI target changed" }
+          }
+
 
       - name: Verify official client was not overwritten or removed
         if: matrix.official

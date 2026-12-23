@@ -26,9 +26,9 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: CAP-UNVALIDATED-unsigned-test-only
+          name: CAP-UNVALIDATED-MSI-test-only
           path: cap-candidate
-          run-id: 51401485952
+          run-id: 51431982283
           github-token: ${{ github.token }}
       - name: Start official server in disposable WSL1, loopback only
         shell: pwsh
@@ -59,14 +59,15 @@ jobs:
       - name: Install retained candidate
         shell: pwsh
         run: |
-          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi"
           $digest = (Get-Content "$candidate.sha256" -Raw).Trim().Split(" ")[0]
-          if ((Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Installer digest mismatch" }
-          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "CAP install failed" }
-          $install = (Get-ItemProperty "HKCU:\Software\capskov\Nextcloud CAP Edition" -Name Install_Dir).Install_Dir
-          if ((Split-Path $install -Leaf) -ne "Nextcloud CAP Edition") { throw "Unexpected install destination" }
-          $cli = Join-Path $install "bin\nextcloudcapcmd.exe"
+          if ((Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Artifact SHA256 mismatch" }
+          $install = Join-Path $env:ProgramFiles "Nextcloud CAP Edition"
+          if (Test-Path $install) { throw "Unexpected prior CAP installation" }
+          $log = Join-Path $env:RUNNER_TEMP "cap-msi-install.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$candidate`" /qn /norestart LAUNCH=0 SKIPAUTOUPDATE=0 /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { Get-Content $log -Tail 100; throw "MSI install failed: $($p.ExitCode)" }
+          $cli = Join-Path $install "nextcloudcapcmd.exe"
           if (!(Test-Path $cli)) { throw "Installed CLI missing" }
           "CAP_INSTALLED_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test real installed Windows CLI against local Nextcloud
