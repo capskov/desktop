@@ -40,6 +40,8 @@ public:
     /** Experimental classic upload-only backup. No local downloads or deletion in either direction.
      * The opt-in uses a separate journal and does not yet support virtual files or encrypted folders. */
     bool _experimentalUploadOnly = false;
+    // Separate experimental mirror journal; only guarded regular-file removals.
+    bool _experimentalUploadMirror = false;
 
     /** Create a virtual file for new files instead of downloading. May not be null */
     QSharedPointer<Vfs> _vfs;

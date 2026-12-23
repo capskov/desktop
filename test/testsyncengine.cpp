@@ -159,6 +159,73 @@ private Q_SLOTS:
         QVERIFY(remoteAfter.find("C/c1"));
     }
 
+    void testExperimentalMirrorGuardedRemove()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().remove("C/c1");
+        fakeFolder.remoteModifier().insert("A/remote-only");
+        const auto expectedTag = fakeFolder.remoteModifier().find("C/c1")->etag;
+        QByteArray actualTag;
+        fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation op, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
+            if (op == QNetworkAccessManager::DeleteOperation || req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "DELETE") {
+                actualTag = req.rawHeader("If-Match");
+            }
+            return nullptr;
+        });
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(!remoteAfter.find("C/c1"));
+        QVERIFY(remoteAfter.find("A/remote-only"));
+        QCOMPARE(actualTag, '"' + expectedTag + '"');
+    }
+
+    void testExperimentalMirrorRemoteChangedDeletionPreserved()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().remove("C/c1");
+        fakeFolder.remoteModifier().appendByte("C/c1");
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("C/c1"));
+    }
+
+    void testExperimentalMirrorDeletionRace()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().remove("C/c1");
+        bool rejected = false;
+        fakeFolder.setServerOverride([&](QNetworkAccessManager::Operation op, const QNetworkRequest &req, QIODevice *) -> QNetworkReply * {
+            if (op == QNetworkAccessManager::DeleteOperation || req.attribute(QNetworkRequest::CustomVerbAttribute).toByteArray() == "DELETE") {
+                fakeFolder.remoteModifier().appendByte("C/c1");
+                rejected = !req.rawHeader("If-Match").isEmpty();
+                return new FakeErrorReply(op, req, this, 412);
+            }
+            return nullptr;
+        });
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("C/c1"));
+        QVERIFY(rejected);
+    }
+
     void testDirDownload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);

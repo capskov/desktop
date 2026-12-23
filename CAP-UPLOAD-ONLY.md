@@ -104,3 +104,7 @@ are mandatory before a release.
   Keep attribution and open-source license intact. Do not present it as official.
 - Test update URL, older/equal/new version, unavailable/malformed feed, no
   fallback, cached installer refusal, manual/automatic checks, and UI notification.
+
+## Guarded mirror file-removal experiment
+
+A separate CLI switch and journal are being tested. Only a previously observed regular file with an unchanged ETag and file ID, actually missing from the local listing, may be removed, using If-Match and ordinary trash. Never use on production. Directory removal, rename ordering, mixed upload/delete sequencing, real-server precondition tests, and GUI mode transitions are still open. Mixed changes are temporarily rejected rather than risking an early deletion.

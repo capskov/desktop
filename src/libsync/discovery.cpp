@@ -614,10 +614,24 @@ void ProcessDirectoryJob::processFile(PathTuple path,
                            << " | live photo: " << dbEntry._isLivePhoto << "//" << serverEntry.isLivePhoto
                            << " | metadata missing: /" << localEntry.isMetadataMissing << '/';
 
-    // Backup mode never downloads a server-only path or removes it remotely.
+    // Only files previously observed locally in this mode's journal can be
+    // deletion candidates. Never recurse into missing directories or delete
+    // server-only files. Even if a remote listing is cached, the DELETE uses
+    // a conditional request against the recorded ETag.
     if (_discoveryData->_syncOptions._experimentalUploadOnly
         && !localEntry.isValid() && _queryLocal != ParentNotChanged) {
-        return;
+        const auto knownFile = _discoveryData->_syncOptions._experimentalUploadMirror
+            && _queryLocal == NormalQuery && dbEntry.isValid()
+            && dbEntry._type == ItemTypeFile && !dbEntry.isE2eEncrypted()
+            && !dbEntry._etag.isEmpty() && dbEntry._etag != "empty_etag"
+            && !dbEntry._fileId.isEmpty()
+            && (serverEntry.isValid()
+                ? !serverEntry.isDirectory && !serverEntry.isE2eEncrypted()
+                    && serverEntry.etag == dbEntry._etag && serverEntry.fileId == dbEntry._fileId
+                : _queryServer == ParentNotChanged);
+        if (!knownFile) {
+            return;
+        }
     }
 
     if (_discoveryData->isRenamed(path._original)) {

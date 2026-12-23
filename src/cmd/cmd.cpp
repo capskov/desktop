@@ -79,6 +79,7 @@ struct CmdOptions
     bool interactive = false;
     bool ignoreHiddenFiles = false;
     bool experimentalUploadOnly = false;
+    bool experimentalUploadMirror = false;
     QString exclude;
     QString excludeAnchored;
     QString unsyncedfolders;
@@ -183,6 +184,7 @@ void help()
     std::cout << "Options:" << std::endl;
     std::cout << "  --silent, -s           Don't be so verbose" << std::endl;
     std::cout << "  --experimental-upload-only  Only upload new/changed files; keep deletions and conflicts untouched. Test folders only." << std::endl;
+    std::cout << "  --experimental-upload-mirror  Experimental guarded file removals. Disposable test folders only." << std::endl;
     std::cout << "  --httpproxy [proxy]    Specify a http proxy to use." << std::endl;
     std::cout << "                         Proxy is http://server:port" << std::endl;
     std::cout << "  --trust                Trust the SSL certification." << std::endl;
@@ -291,6 +293,9 @@ CommandMode parseOptions(const QStringList &app_args, CmdOptions *options)
             options->silent = true;
         } else if (option == u"--experimental-upload-only"_s) {
             options->experimentalUploadOnly = true;
+        } else if (option == u"--experimental-upload-mirror"_s) {
+            options->experimentalUploadOnly = true;
+            options->experimentalUploadMirror = true;
         } else if (option == u"--trust"_s) {
             options->trustSSL = true;
         } else if (option == u"-n"_s) {
@@ -688,7 +693,8 @@ restart_sync:
 
     Cmd cmd;
     QString dbPath = options.source_dir + SyncJournalDb::makeDbName(options.source_dir, credentialFreeUrl, folder,
-        options.experimentalUploadOnly ? user + QStringLiteral(":experimental-upload-only") : user);
+        options.experimentalUploadMirror ? user + QStringLiteral(":experimental-upload-mirror")
+            : options.experimentalUploadOnly ? user + QStringLiteral(":experimental-upload-only") : user);
     if (options.experimentalUploadOnly) {
         // Never operate alongside a separate client journal in the same source
         // folder. The mode is deliberately limited to an isolated test folder.
@@ -712,6 +718,7 @@ restart_sync:
     syncOptions.verifyChunkSizes();
     syncOptions.setIsCmd(true);
     syncOptions._experimentalUploadOnly = options.experimentalUploadOnly;
+    syncOptions._experimentalUploadMirror = options.experimentalUploadMirror;
     SyncEngine engine(account, options.source_dir, syncOptions, folder, &db);
     engine.setIgnoreHiddenFiles(options.ignoreHiddenFiles);
     engine.setNetworkLimits(options.uplimit, options.downlimit);

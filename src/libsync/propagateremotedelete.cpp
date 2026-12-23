@@ -13,6 +13,7 @@
 #include "common/asserts.h"
 
 #include <QLoggingCategory>
+#include <QFileInfo>
 
 namespace OCC {
 
@@ -65,6 +66,23 @@ void PropagateRemoteDelete::createDeleteJob(const QString &filename)
     qCInfo(lcPropagateRemoteDelete) << "Deleting file, local" << _item->_file << "remote" << remoteFilename << "wantsPermanentDeletion" << (_item->_wantsSpecificActions == SyncFileItem::SynchronizationOptions::WantsPermanentDeletion ? "true" : "false");
 
     auto headers = QMap<QByteArray, QByteArray>{};
+    if (propagator()->syncOptions()._experimentalUploadOnly) {
+        SyncJournalFileRecord previous;
+        const QFileInfo local(propagator()->fullLocalPath(_item->_file));
+        if (!propagator()->syncOptions()._experimentalUploadMirror
+            || _item->_type != ItemTypeFile || _item->isEncrypted()
+            || local.exists() || local.isSymLink()
+            || _item->_etag.isEmpty() || _item->_etag == "empty_etag"
+            || _item->_fileId.isEmpty()
+            || !propagator()->_journal->getFileRecord(_item->_originalFile, &previous)
+            || !previous.isValid() || previous._type != ItemTypeFile
+            || previous._etag != _item->_etag || previous._fileId != _item->_fileId
+            || _item->_wantsSpecificActions == SyncFileItem::SynchronizationOptions::WantsPermanentDeletion) {
+            done(SyncFileItem::NormalError, tr("Mirror deletion preconditions not satisfied."), ErrorCategory::GenericError);
+            return;
+        }
+        headers[QByteArrayLiteral("If-Match")] = '"' + previous._etag + '"';
+    }
     if (_item->_locked == SyncFileItem::LockStatus::LockedItem) {
         headers[QByteArrayLiteral("If")] = (QLatin1String("<") + propagator()->account()->davUrl().toString() + _item->_file + "> (<opaquelocktoken:" + _item->_lockToken.toUtf8() + ">)").toUtf8();
     }

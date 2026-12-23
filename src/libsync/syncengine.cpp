@@ -33,6 +33,7 @@
 #include <climits>
 #include <cassert>
 #include <chrono>
+#include <algorithm>
 
 #include <QCoreApplication>
 #include <QSslSocket>
@@ -349,7 +350,12 @@ void OCC::SyncEngine::slotItemDiscovered(const OCC::SyncFileItemPtr &item)
             _hasNoneFiles = true;
             return;
         }
-        if (!upload && instruction != CSYNC_INSTRUCTION_NONE
+        const bool remove = _syncOptions._experimentalUploadMirror
+            && instruction == CSYNC_INSTRUCTION_REMOVE && item->_direction == SyncFileItem::Up
+            && item->_type == ItemTypeFile && !item->isEncrypted()
+            && !item->_etag.isEmpty() && item->_etag != "empty_etag"
+            && item->_renameTarget.isEmpty() && !item->_fileId.isEmpty();
+        if (!upload && !remove && instruction != CSYNC_INSTRUCTION_NONE
             && instruction != CSYNC_INSTRUCTION_IGNORE && instruction != CSYNC_INSTRUCTION_ERROR) {
             qCInfo(lcEngine) << "Upload-only: blocked operation" << item->_file << instruction << item->_direction;
             if (instruction == CSYNC_INSTRUCTION_CONFLICT || instruction == CSYNC_INSTRUCTION_TYPE_CHANGE
@@ -528,6 +534,12 @@ void OCC::SyncEngine::slotItemDiscovered(const OCC::SyncFileItemPtr &item)
 
 void SyncEngine::startSync()
 {
+    if (_syncOptions._experimentalUploadOnly
+        && (_syncOptions._vfs->mode() != Vfs::Off || _account->capabilities().clientSideEncryptionAvailable())) {
+        Q_EMIT syncError(tr("Experimental upload-only requires classic synchronization without end-to-end encryption."), ErrorCategory::GenericError);
+        Q_EMIT finished(false);
+        return;
+    }
     if (_journal->exists()) {
         QVector<SyncJournalDb::PollInfo> pollInfos = _journal->getPollInfos();
         if (!pollInfos.isEmpty()) {
@@ -560,12 +572,6 @@ void SyncEngine::startSync()
     }
 
     if (s_anySyncRunning || _syncRunning) {
-        return;
-    }
-    if (_syncOptions._experimentalUploadOnly
-        && (_syncOptions._vfs->mode() != Vfs::Off || _account->capabilities().clientSideEncryptionAvailable())) {
-        Q_EMIT syncError(tr("Experimental upload-only requires classic synchronization without end-to-end encryption."), ErrorCategory::GenericError);
-        Q_EMIT finished(false);
         return;
     }
     const auto currentEncryptionStatus = EncryptionStatusEnums::toDbEncryptionStatus(EncryptionStatusEnums::fromEndToEndEncryptionApiVersion(_account->capabilities().clientSideEncryptionVersion()));
@@ -1130,13 +1136,29 @@ void SyncEngine::finishSync()
                 || instruction == CSYNC_INSTRUCTION_NONE) {
                 continue;
             }
+            const bool remove = _syncOptions._experimentalUploadMirror
+                && instruction == CSYNC_INSTRUCTION_REMOVE && item->_type == ItemTypeFile
+                && !item->_etag.isEmpty() && item->_etag != "empty_etag" && !item->_fileId.isEmpty();
             if (item->_direction != SyncFileItem::Up
-                || (instruction != CSYNC_INSTRUCTION_NEW && instruction != CSYNC_INSTRUCTION_SYNC)
+                || (instruction != CSYNC_INSTRUCTION_NEW && instruction != CSYNC_INSTRUCTION_SYNC && !remove)
                 || item->isEncrypted() || !item->_renameTarget.isEmpty()) {
                 Q_EMIT syncError(tr("Upload-only safety guard blocked the sync before propagation."), ErrorCategory::GenericError);
                 finalize(false);
                 return;
             }
+        }
+    }
+    if (_syncOptions._experimentalUploadMirror) {
+        const auto hasRemove = std::any_of(_syncItems.cbegin(), _syncItems.cend(), [](const auto &item) {
+            return item->_instruction == CSYNC_INSTRUCTION_REMOVE;
+        });
+        const auto hasOtherChanges = std::any_of(_syncItems.cbegin(), _syncItems.cend(), [](const auto &item) {
+            return item->_instruction != CSYNC_INSTRUCTION_REMOVE && item->_instruction != CSYNC_INSTRUCTION_NONE;
+        });
+        if (hasRemove && (hasOtherChanges || _uploadOnlySkippedConflict)) {
+            Q_EMIT syncError(tr("Experimental mirror: mixed upload/delete or conflicts require review; no changes propagated."), ErrorCategory::GenericError);
+            finalize(false);
+            return;
         }
     }
     Q_ASSERT(std::is_sorted(_syncItems.begin(), _syncItems.end()));
@@ -1245,6 +1267,11 @@ bool SyncEngine::handleMassDeletion()
     }
     const auto filesDeletedThresholdExceeded = deletionCounter > ConfigFile().deleteFilesThreshold();
 
+    if (_syncOptions._experimentalUploadMirror && (allFilesDeleted || filesDeletedThresholdExceeded)) {
+        Q_EMIT syncError(tr("Experimental mirror: bulk deletion requires review."), ErrorCategory::GenericError);
+        finalize(false);
+        return true;
+    }
     if ((allFilesDeleted || filesDeletedThresholdExceeded) && displayDialog) {
         qCWarning(lcEngine) << "Many files are going to be deleted, asking the user";
         int side = 0; // > 0 means more deleted on the server.  < 0 means more deleted on the client
