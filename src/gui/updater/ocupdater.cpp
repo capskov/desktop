@@ -246,7 +246,47 @@ void OCUpdater::slotStartInstaller()
 
 void OCUpdater::checkForUpdate()
 {
-    QNetworkReply *reply = _accessManager->get(QNetworkRequest(_updateUrl));
+    QNetworkRequest request(_updateUrl);
+#if CAP_GITHUB_UPDATES
+    const bool capNotice = qobject_cast<PassiveUpdateNotifier *>(this) != nullptr;
+    if (capNotice) {
+        // GitHub release assets are served by redirects. AccessManager normally
+        // handles redirects manually, so authorize only this fork and GitHub's
+        // release asset hosts, never a different updater or an installer URL.
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
+        request.setMaximumRedirectsAllowed(5);
+    }
+#endif
+    QNetworkReply *reply = _accessManager->get(request);
+#if CAP_GITHUB_UPDATES
+    if (capNotice) {
+        const auto initialUrl = _updateUrl;
+        connect(reply, &QNetworkReply::redirected, this, [reply, initialUrl](const QUrl &location) {
+            const auto target = reply->url().resolved(location);
+            const auto host = target.host().toLower();
+            const bool githubAsset = target.scheme() == QStringLiteral("https")
+                && (target.port() == -1 || target.port() == 443)
+                && target.userInfo().isEmpty()
+                && ((host == QStringLiteral("github.com")
+                        && target.path().startsWith(QStringLiteral("/capskov/desktop/releases/")))
+                    || host == QStringLiteral("release-assets.githubusercontent.com")
+                    || host == QStringLiteral("objects.githubusercontent.com"));
+            // Only explicitly injected loopback test URLs can follow a redirect
+            // within that test server; the client's configured endpoint is HTTPS.
+            const bool sameLoopback = initialUrl.host() == QStringLiteral("127.0.0.1")
+                && initialUrl.scheme() == QStringLiteral("http")
+                && target.scheme() == initialUrl.scheme()
+                && target.host() == initialUrl.host()
+                && target.port() == initialUrl.port()
+                && target.userInfo().isEmpty();
+            if (githubAsset || sameLoopback) {
+                Q_EMIT reply->redirectAllowed();
+            } else {
+                reply->abort();
+            }
+        });
+    }
+#endif
     connect(_timeoutWatchdog, &QTimer::timeout, this, &OCUpdater::slotTimedOut);
     _timeoutWatchdog->start(30 * 1000);
     connect(reply, &QNetworkReply::finished, this, &OCUpdater::slotVersionInfoArrived);

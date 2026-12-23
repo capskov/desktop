@@ -20,8 +20,8 @@
 // The goal of this test is to check whether the correct update channel is used when
 // multiple accounts are set up.
 //
-// Note: The behaviour for a branded client isn't tested, because there is no
-//       sane way, to have that reported (yet).
+// Branded builds deliberately use only their default channel, regardless of
+// account enterprise preferences.
 //
 class TestUpdateChannel : public QObject
 {
@@ -38,6 +38,11 @@ private Q_SLOTS:
 
     void testUpdateChannel()
     {
+        const auto expectedChannel = [](const UpdateChannel &channel) {
+            return OCC::Theme::instance()->isBranded()
+                ? UpdateChannel::defaultUpdateChannel().toString()
+                : channel.toString();
+        };
         QScopedPointer<FakeQNAM> fakeQnam(new FakeQNAM({}));
 
         // Set override for delete operation. This is needed, because by default FakeQNAM results in an
@@ -69,7 +74,7 @@ private Q_SLOTS:
             account->setServerHasValidSubscription(false);
             OCC::AccountManager::instance()->addAccount(account);
         }
-        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), UpdateChannel::Beta.toString());
+        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), expectedChannel(UpdateChannel::Beta));
 
         {
             auto fakeCreds = new FakeCredentials{fakeQnam.data()};
@@ -81,7 +86,7 @@ private Q_SLOTS:
             account->setEnterpriseUpdateChannel(UpdateChannel::Stable);
             OCC::AccountManager::instance()->addAccount(account);
         }
-        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), UpdateChannel::Stable.toString());
+        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), expectedChannel(UpdateChannel::Stable));
 
         {
             auto fakeCreds = new FakeCredentials{fakeQnam.data()};
@@ -93,21 +98,21 @@ private Q_SLOTS:
             account->setEnterpriseUpdateChannel(UpdateChannel::Enterprise);
             OCC::AccountManager::instance()->addAccount(account);
         }
-        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), UpdateChannel::Enterprise.toString());
+        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), expectedChannel(UpdateChannel::Enterprise));
 
         {
             auto account = OCC::AccountManager::instance()->account("EnterpriseEnterprise@");
             QVERIFY(account);
             OCC::AccountManager::instance()->deleteAccount(account.get());
         }
-        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), UpdateChannel::Stable.toString());
+        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), expectedChannel(UpdateChannel::Stable));
 
         {
             auto account = OCC::AccountManager::instance()->account("EnterpriseStable@");
             QVERIFY(account);
             OCC::AccountManager::instance()->deleteAccount(account.get());
         }
-        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), UpdateChannel::Beta.toString());
+        QCOMPARE(OCC::ConfigFile().currentUpdateChannel(), expectedChannel(UpdateChannel::Beta));
     }
 };
 

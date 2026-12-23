@@ -143,7 +143,14 @@ private Q_SLOTS:
         QVERIFY(tempDir.isValid());
         QVERIFY(ConfigFile::setConfDir(tempDir.path()));
         QHttpServer httpServer;
-        httpServer.route("/manifest.xml", [](QHttpServerResponder &responder) {
+        bool manifestHit = false;
+        httpServer.route("/latest", [](QHttpServerResponder &responder) {
+            QHttpHeaders headers;
+            headers.append(QHttpHeaders::WellKnownHeader::Location, "/manifest.xml"_ba);
+            responder.write(""_ba, headers, QHttpServerResponder::StatusCode::Found);
+        });
+        httpServer.route("/manifest.xml", [&manifestHit](QHttpServerResponder &responder) {
+            manifestHit = true;
             QHttpHeaders headers;
             headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/xml"_ba);
             responder.write(QByteArrayLiteral("<owncloudclient><version>99.0.0.1</version>"
@@ -153,17 +160,37 @@ private Q_SLOTS:
         QTcpServer tcpServer;
         QVERIFY(tcpServer.listen(QHostAddress::LocalHost));
         QVERIFY(httpServer.bind(&tcpServer));
-        const auto url = QUrl("http://127.0.0.1:%1/manifest.xml"_L1.arg(tcpServer.serverPort()));
+        const auto url = QUrl(QStringLiteral("http://127.0.0.1:%1/latest").arg(QString::number(tcpServer.serverPort())));
+        QCOMPARE(url.port(), int(tcpServer.serverPort()));
+        QVERIFY(Updater::Helper::stringVersionToInt(QStringLiteral("99.0.0.1")) > Updater::Helper::currentVersionToInt());
         PassiveUpdateNotifier updater(url);
         QSignalSpy notice(&updater, &OCUpdater::newUpdateAvailable);
         updater.checkForUpdate();
-        QTRY_COMPARE_WITH_TIMEOUT(notice.size(), 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(manifestHit, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(updater.downloadState(), int(OCUpdater::UpdateOnlyAvailableThroughSystem), 10000);
+        QCOMPARE(notice.size(), 1);
         QCOMPARE(notice.first().at(2).toUrl(), QUrl(QStringLiteral("https://github.com/capskov/desktop/releases")));
-        QCOMPARE(updater.downloadState(), int(OCUpdater::UpdateOnlyAvailableThroughSystem));
         QVERIFY(!updater.performUpdate());
         QVERIFY(!updater.handleStartup());
         QSettings settings(ConfigFile().configFile(), QSettings::IniFormat);
         QVERIFY(settings.value("Updater/updateAvailable").toString().isEmpty());
+
+        // A redirect away from the authorized origin must fail without a notice.
+        QTcpServer unexpectedServer;
+        QVERIFY(unexpectedServer.listen(QHostAddress::LocalHost));
+        const auto unexpectedPort = unexpectedServer.serverPort();
+        httpServer.route("/unexpected", [unexpectedPort](QHttpServerResponder &responder) {
+            QHttpHeaders headers;
+            headers.append(QHttpHeaders::WellKnownHeader::Location,
+                QByteArray("http://127.0.0.1:") + QByteArray::number(unexpectedPort) + "/manifest.xml");
+            responder.write(""_ba, headers, QHttpServerResponder::StatusCode::Found);
+        });
+        PassiveUpdateNotifier rejectingUpdater(QUrl(QStringLiteral("http://127.0.0.1:%1/unexpected").arg(QString::number(tcpServer.serverPort()))));
+        QSignalSpy rejectedNotice(&rejectingUpdater, &OCUpdater::newUpdateAvailable);
+        rejectingUpdater.checkForUpdate();
+        QTRY_COMPARE_WITH_TIMEOUT(rejectingUpdater.downloadState(), int(OCUpdater::DownloadTimedOut), 10000);
+        QCOMPARE(rejectedNotice.size(), 0);
+        QVERIFY(!unexpectedServer.hasPendingConnections());
 #else
         QSKIP("CAP update channel is not enabled");
 #endif
@@ -224,7 +251,8 @@ private Q_SLOTS:
         QSettings settings(cfg.configFile(), QSettings::IniFormat);
         const auto downloadedUpdateFilePath = settings.value("Updater/updateAvailable"_L1).toString(); // anonymous const in ocupdater.cpp
         const auto expectedUpdateFilePath = FileSystem::joinPath(cfg.configPath(), "Nextcloud.msi");
-        QCOMPARE(downloadedUpdateFilePath, expectedUpdateFilePath);
+        QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(downloadedUpdateFilePath)),
+                 QDir::cleanPath(QDir::fromNativeSeparators(expectedUpdateFilePath)));
         QFile updateFile(expectedUpdateFilePath);
         QVERIFY(updateFile.open(QIODevice::ReadOnly));
         const auto updateContents = updateFile.readAll();
