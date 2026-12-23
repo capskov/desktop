@@ -27,11 +27,8 @@ jobs:
         if: matrix.official
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod "https://api.github.com/repos/nextcloud/desktop/releases/tags/v35.0.6"
-          $asset = @($release.assets | Where-Object { $_.name -match '^Nextcloud-35\.0\.6-x64\.msi$' })
-          if ($asset.Count -ne 1) { throw "Expected one official x64 MSI" }
-          $url = $asset[0].browser_download_url
-          if ($url -notlike 'https://github.com/nextcloud/desktop/releases/download/v35.0.6/*') { throw "Unexpected official installer URL" }
+          # GitHub tag contains source only; official binaries are hosted by Nextcloud.
+          $url = "https://download.nextcloud.com/desktop/releases/Windows/Nextcloud-35.0.6-x64.msi"
           $msi = Join-Path $env:RUNNER_TEMP "official-nextcloud.msi"
           Invoke-WebRequest -Uri $url -OutFile $msi
           $signature = Get-AuthenticodeSignature $msi
