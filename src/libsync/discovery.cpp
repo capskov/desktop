@@ -903,7 +903,8 @@ void ProcessDirectoryJob::processFileAnalyzeRemoteInfo(const SyncFileItemPtr &it
     }
 
     if (_discoveryData->_syncOptions._experimentalUploadOnly
-        && (!localEntry.isValid() || (!serverEntry.isDirectory && localEntry.type == ItemTypeFile))) {
+        && (!localEntry.isValid() || (!serverEntry.isDirectory && localEntry.type == ItemTypeFile)
+            || (localEntry.isValid() && localEntry.isDirectory != serverEntry.isDirectory))) {
         processFileAnalyzeLocalInfo(item, path, localEntry, serverEntry, dbEntry, _queryServer);
         return;
     }
@@ -1419,6 +1420,30 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
         item->_status = SyncFileItem::SoftError;
         item->_errorString = tr("Could not read local file. It will be checked again on a later sync.");
         Q_EMIT _discoveryData->itemDiscovered(item);
+        return;
+    }
+
+    // A path cannot be both a regular file and a directory. A backup
+    // must keep a remote-only subtree. Strict mirror reuses normal trash
+    // removal and then a fresh scan uploads the PC's replacement.
+    if (_discoveryData->_syncOptions._experimentalUploadOnly
+        && _queryLocal == NormalQuery && localEntry.isValid() && !noServerEntry
+        && !item->isEncrypted() && !localEntry.isSymLink
+        && (localEntry.type == ItemTypeFile || localEntry.isDirectory)
+        && localEntry.isDirectory != (serverEntry.isValid() ? serverEntry.isDirectory : dbEntry.isDirectory())) {
+        if (!_discoveryData->_syncOptions._experimentalUploadMirror) {
+            _childIgnored = true;
+            item->_instruction = CSYNC_INSTRUCTION_ERROR;
+            item->_errorString = tr("Upload backup: a file and folder have the same path; server data was kept.");
+            item->_status = SyncFileItem::NormalError;
+            Q_EMIT _discoveryData->itemDiscovered(item);
+            return;
+        }
+        item->_type = localEntry.isDirectory ? ItemTypeFile : ItemTypeDirectory;
+        item->_instruction = CSYNC_INSTRUCTION_REMOVE;
+        item->_direction = SyncFileItem::Up;
+        item->_capMirrorReplaceType = true;
+        processFileFinalize(item, path, false, ParentDontExist, recurseQueryServer);
         return;
     }
 

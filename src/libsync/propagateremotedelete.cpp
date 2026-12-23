@@ -72,12 +72,15 @@ void PropagateRemoteDelete::createDeleteJob(const QString &filename)
         const QFileInfo parent(local.dir().absolutePath());
         const bool regular = _item->_type == ItemTypeFile;
         const bool directory = _item->_type == ItemTypeDirectory;
+        const bool localSourceMatches = _item->_capMirrorReplaceType
+            ? local.isReadable() && (regular ? local.isDir() : local.isFile())
+            : !local.exists();
         if (!propagator()->syncOptions()._experimentalUploadMirror
             || (!regular && !directory) || _item->isEncrypted()
             || _item->_file.isEmpty() || QDir::isAbsolutePath(_item->_file)
             || _item->_file.split(QLatin1Char('/')).contains(QStringLiteral(".."))
             || !parent.isDir() || !parent.isReadable() || parent.isSymLink()
-            || local.exists() || local.isSymLink()
+            || !localSourceMatches || local.isSymLink()
             || (regular && (_item->_etag.isEmpty() || _item->_etag == "empty_etag"))
             || _item->_fileId.isEmpty()
             || _item->_wantsSpecificActions == SyncFileItem::SynchronizationOptions::WantsPermanentDeletion) {
@@ -153,6 +156,10 @@ void PropagateRemoteDelete::slotDeleteJobFinished()
         return;
     }
 
+    if (_item->_capMirrorReplaceType) {
+        propagator()->_journal->schedulePathForRemoteDiscovery(_item->_file);
+        propagator()->_anotherSyncNeeded = true;
+    }
     propagator()->_journal->commit("Remote Remove");
 
     done(SyncFileItem::Success, {}, ErrorCategory::NoError);

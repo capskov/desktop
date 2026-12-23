@@ -162,3 +162,17 @@ owning Folder. The fix holds a shared AccountState reference across
 replacement. A preliminary Windows build/test run is also being
 requested using the upstream Craft workflow, restricted to a change
 of that workflow on the CAP branch; no package or release is published.
+
+
+## File/folder collision and mode transition verification
+
+Linux CI 51333013905 passed all 106 suites, including paused per-folder
+mode transition, and the actual server DAV job. Windows preflight
+51333013997 is compiling. For same-path opposite types, upload backup
+reports the collision and preserves the server entry (including its
+subtree). Strict mirror uses the existing remote trash DELETE job with a
+fresh local opposite-type check and standard next-reconciliation upload;
+the PC is unchanged. This is a rare two-pass case, not a second transport
+implementation. Fake-engine checks cover both swaps and backup retention.
+The disposable real DAV job tests normal trash payloads and sibling
+scope. Windows integration and release verification still pending.

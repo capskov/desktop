@@ -113,7 +113,41 @@ def test_directory_preconditions():
     print("Real Nextcloud directory: ordinary recursive DELETE verified")
 
 
+def test_type_replacement_trash():
+    # Exercise the same ordinary remote remove + create/PUT sequence on
+    # the real disposable server. Prior file and directory contents must
+    # remain in the original server trash; sibling paths stay untouched.
+    root = "cap-conditional/type-scope"
+    request("MKCOL", root, {201})
+    request("PUT", "cap-conditional/sibling-control", {201}, b"outside")
+    old_file = root + "/cap-old-file"
+    old_dir = root + "/cap-old-dir"
+    request("PUT", old_file, {201}, b"original file")
+    request("MKCOL", old_dir, {201})
+    request("PUT", old_dir + "/child", {201}, b"original directory child")
+    request("DELETE", old_file, {204}, **{"If-Match": etag(old_file)})
+    request("DELETE", old_dir, {204})
+    request("MKCOL", old_file, {201})
+    request("PUT", old_file + "/new", {201}, b"new directory")
+    request("PUT", old_dir, {201}, b"new file", **{"If-None-Match": "*"})
+    assert request("GET", old_file + "/new", {200}) == b"new directory"
+    assert request("GET", old_dir, {200}) == b"new file"
+    assert request("GET", "cap-conditional/sibling-control", {200}) == b"outside"
+    base = "http://127.0.0.1:8080"
+    trash = "/remote.php/dav/trashbin/cap-ci/trash/"
+    data = request("PROPFIND", trash, {207}, base=base, Depth="1")
+    paths = [node.text for node in ET.fromstring(data).findall(".//{DAV:}href")
+             if node.text and node.text.startswith(trash)]
+    files = [path for path in paths if path.rstrip("/").split("/")[-1].startswith("cap-old-file.d")]
+    dirs = [path for path in paths if path.rstrip("/").split("/")[-1].startswith("cap-old-dir.d")]
+    assert files and dirs, "Original items missing from server trash"
+    assert any(request("GET", path, {200}, base=base) == b"original file" for path in files)
+    assert any(request("GET", path.rstrip("/") + "/child", {200}, base=base) == b"original directory child" for path in dirs)
+    print("Real Nextcloud type replacement: old file and directory child retained in trash; sibling intact")
+
+
 if __name__ == "__main__":
     test()
     test_versions()
     test_directory_preconditions()
+    test_type_replacement_trash()

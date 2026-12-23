@@ -284,6 +284,48 @@ private Q_SLOTS:
         QVERIFY(fakeFolder.currentRemoteState().find("A/local-new"));
     }
 
+    void testExperimentalMirrorTypeReplacement()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().remove("B");
+        fakeFolder.localModifier().insert("B");
+        fakeFolder.localModifier().remove("A/a1");
+        fakeFolder.localModifier().mkdir("A/a1");
+        fakeFolder.localModifier().insert("A/a1/new");
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        fakeFolder.syncOnce();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(remote.find("B"));
+        QVERIFY(!remote.find("B")->isDir);
+        QVERIFY(remote.find("A/a1/new"));
+        QVERIFY(remote.find("C/c1"));
+    }
+
+    void testExperimentalBackupTypeCollision()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().remove("B");
+        fakeFolder.localModifier().insert("B");
+        fakeFolder.localModifier().remove("A/a1");
+        fakeFolder.localModifier().mkdir("A/a1");
+        fakeFolder.localModifier().insert("A/a1/new");
+        const auto localBefore = fakeFolder.currentLocalState();
+        const auto remoteBefore = fakeFolder.currentRemoteState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        QCOMPARE(fakeFolder.currentRemoteState(), remoteBefore);
+    }
+
     void testExperimentalMirrorDirectoryRemoval()
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
