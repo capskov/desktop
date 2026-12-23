@@ -140,3 +140,16 @@ Real server CI run 51312764781 observed a same-timestamp overwrite returning the
 ## Directory operations experiment
 
 Real Nextcloud 35.0.4 confirmed that a regular WebDAV overwrite preserves the previous server content through native Versions. Its matching collection ETag DELETE returned 412 as well as stale DELETE, so strict mirror uses ordinary server-trash collection DELETE when a complete local parent listing confirms absence and the parent is readable immediately before dispatch. This matches the user's explicitly authoritative-PC model. Backup never deletes remote-only directories. Local directory recreation after remote removal and rename are covered by new fake-server tests. Type conflicts, existing-mode transitions, first activation approval, Windows install/tests remain open.
+
+
+## Per-folder mode change experiment
+
+The ninth Linux regression and actual DAV job passed (run 51322039930).
+The wizard now requires explicit confirmation of both one-way modes and
+explains server-only deletion for strict mirror. The folder context menu
+allows switching mode while paused, with a fresh mode-specific journal,
+no local content modification and a new comparison on manual resume.
+Virtual files, selective sync and shared local roots are not eligible.
+The previous journal is retired, not interpreted by the new mode.
+This transition is not yet verified on Windows. Same-name file/directory
+type conflicts remain an open implementation and testing item.

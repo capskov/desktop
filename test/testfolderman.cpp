@@ -664,6 +664,68 @@ private Q_SLOTS:
         verifyFolderSyncChangesOnReceivedFileIdNotification(user2, {10, 11, 17, 18, 404}, {});
     }
 
+    void testCapPausedModeTransition()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("Classic CAP mode transition test requires an actual sandbox bookmark on macOS");
+#endif
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ConfigFile::setConfDir(dir.path());
+        FolderMan::resetInstance();
+        _fm = FolderMan::instance();
+        const auto cleanupFolders = qScopeGuard([this] { _fm->unloadAndDeleteAllFolders(); });
+        const auto oldGate = qgetenv("CAP_EXPERIMENTAL_SYNC_MODES");
+        qputenv("CAP_EXPERIMENTAL_SYNC_MODES", "1");
+        const auto resetGate = qScopeGuard([oldGate] {
+            if (oldGate.isNull()) qunsetenv("CAP_EXPERIMENTAL_SYNC_MODES");
+            else qputenv("CAP_EXPERIMENTAL_SYNC_MODES", oldGate);
+        });
+        QVERIFY(QDir(dir.path()).mkpath("source"));
+        const auto path = dir.filePath("source");
+        QFile file(path + "/keep.txt");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("important"), qint64(9));
+        file.close();
+
+        auto account = Account::create();
+        account->setCredentials(new FakeCredentials{new FakeQNAM({})});
+        account->setUrl(QUrl(QStringLiteral("http://example.de")));
+        auto accountState = new FakeAccountState(account);
+        auto definition = folderDefinition(path);
+        definition.paused = true;
+        auto *folder = _fm->addFolder(accountState, definition);
+        QVERIFY(folder);
+        const auto alias = folder->alias();
+        const auto firstJournal = folder->definition().absoluteJournalPath();
+        SyncJournalFileRecord record;
+        record._path = "keep.txt"_ba;
+        record._fileId = "old-id"_ba;
+        record._inode = 1;
+        record._modtime = 1;
+        record._type = ItemTypeFile;
+        record._etag = "old-etag"_ba;
+        QVERIFY(folder->journalDb()->setFileRecord(record));
+        for (const auto mode : {FolderDefinition::SyncDirection::UploadBackup,
+                 FolderDefinition::SyncDirection::UploadMirror,
+                 FolderDefinition::SyncDirection::Bidirectional}) {
+            QVERIFY(_fm->changeSyncDirection(folder, mode));
+            folder = _fm->folder(alias);
+            QVERIFY(folder);
+            QCOMPARE(folder->syncDirection(), mode);
+            QVERIFY(folder->syncPaused());
+            QCOMPARE(_fm->map().count(), 1);
+            SyncJournalFileRecord stale;
+            QVERIFY(folder->journalDb()->getFileRecord("keep.txt"_ba, &stale));
+            QVERIFY(!stale.isValid());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArrayLiteral("important"));
+            file.close();
+            if (mode != FolderDefinition::SyncDirection::Bidirectional)
+                QVERIFY(folder->definition().absoluteJournalPath() != firstJournal);
+        }
+    }
+
     void testUnloadAndDeleteAllFolders()
     {
         FolderMan::resetInstance();

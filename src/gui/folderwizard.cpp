@@ -619,8 +619,8 @@ FolderWizardSelectiveSync::FolderWizardSelectiveSync(const AccountPtr &account)
         layout->addWidget(new QLabel(tr("Sync direction (disposable test folders only)"), this));
         _syncDirection = new QComboBox(this);
         _syncDirection->addItem(tr("Bidirectional (default)"), 0);
-        _syncDirection->addItem(tr("Upload backup: preserve deleted remote files (experimental)"), 1);
-        _syncDirection->addItem(tr("Upload mirror: guarded file removals (experimental)"), 2);
+        _syncDirection->addItem(tr("Upload backup: keep server-only files (experimental)"), 1);
+        _syncDirection->addItem(tr("Upload mirror: delete server-only files (experimental)"), 2);
         layout->addWidget(_syncDirection);
         connect(_syncDirection, &QComboBox::currentIndexChanged, this, [this] {
             const bool oneWay = _syncDirection->currentData().toInt() != 0;
@@ -710,6 +710,15 @@ bool FolderWizardSelectiveSync::validatePage()
                                        QMessageBox::Ok, this);
             msg->setAttribute(Qt::WA_DeleteOnClose);
             msg->open();
+            return false;
+        }
+    }
+    if (direction != 0) {
+        const auto warning = direction == 2
+            ? tr("The local folder is authoritative. Files and folders only on the server inside this sync connection will be deleted, including on the first sync. Existing server files may be overwritten. Local files will not be changed by sync.")
+            : tr("The local folder is authoritative. Existing server files may be overwritten; server-only files will be kept. Local files will not be changed by sync.");
+        if (QMessageBox::warning(this, tr("Confirm one-way sync"), warning,
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
             return false;
         }
     }

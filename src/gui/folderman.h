@@ -102,6 +102,9 @@ public:
       */
     Folder *addFolder(AccountState *accountState, const FolderDefinition &folderDefinition);
 
+    /** Change a paused classic connection to a fresh reconciliation journal. */
+    bool changeSyncDirection(Folder *folder, FolderDefinition::SyncDirection direction);
+
     /** Removes a folder */
     void removeFolder(Folder *folderToRemove);
 

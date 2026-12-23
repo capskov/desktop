@@ -789,6 +789,41 @@ void AccountSettings::slotCustomContextMenuRequested(const QPoint &pos)
         menu->addAction(label)->setEnabled(false);
         menu->addSeparator();
     }
+    if (qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") == 1 && !folder->virtualFilesEnabled()) {
+        auto *modeMenu = menu->addMenu(tr("Sync direction"));
+        const auto modes = {
+            qMakePair(FolderDefinition::SyncDirection::Bidirectional, tr("Bidirectional")),
+            qMakePair(FolderDefinition::SyncDirection::UploadBackup, tr("Upload backup")),
+            qMakePair(FolderDefinition::SyncDirection::UploadMirror, tr("Upload mirror"))
+        };
+        modeMenu->setEnabled(folderPaused && !folder->isBusy());
+        for (const auto &mode : modes) {
+            auto *action = modeMenu->addAction(mode.second);
+            action->setCheckable(true);
+            action->setChecked(folder->syncDirection() == mode.first);
+            action->setEnabled(folder->syncDirection() != mode.first);
+            connect(action, &QAction::triggered, this, [this, alias, direction = mode.first] {
+                auto *manager = FolderMan::instance();
+                QPointer<Folder> selected = manager->folder(alias);
+                if (!selected || !selected->syncPaused() || selected->isBusy())
+                    return;
+                const auto warning = direction == FolderDefinition::SyncDirection::UploadMirror
+                    ? tr("The PC becomes authoritative: server-only files and folders in this connection will be deleted and server edits may be overwritten.")
+                    : direction == FolderDefinition::SyncDirection::UploadBackup
+                        ? tr("The PC becomes authoritative: server edits may be overwritten, but server-only files will remain.")
+                        : tr("Bidirectional sync can download server files and apply server edits to the PC.");
+                if (QMessageBox::warning(this, tr("Change sync direction"),
+                        warning + tr("\n\nThe folder stays paused until you resume it. A fresh comparison will be performed."),
+                        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+                    return;
+                if (!selected || !manager->changeSyncDirection(selected, direction)) {
+                    QMessageBox::warning(this, tr("Cannot change sync direction"),
+                        tr("Pause this connection, wait for it to finish, and make sure it is a complete local folder without selective sync or other sync connections."));
+                }
+            });
+        }
+        menu->addSeparator();
+    }
     auto ac = menu->addAction(tr("Open folder"));
     connect(ac, &QAction::triggered, this, &AccountSettings::slotOpenCurrentFolder);
 

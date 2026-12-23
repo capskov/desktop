@@ -1620,6 +1620,81 @@ QStringList FolderMan::findFileInLocalFolders(const QString &relPath, const Acco
     return re;
 }
 
+bool FolderMan::changeSyncDirection(Folder *folder, FolderDefinition::SyncDirection direction)
+{
+    // Never change a live connection, virtual files or a partial local tree.
+    if (!folder || qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") != 1
+        || !folder->syncPaused() || folder->isBusy() || folder->etagJob()
+        || folder->virtualFilesEnabled() || folder->isVfsOnOffSwitchPending()
+        || _currentSyncFolder == folder || folder->syncDirection() == direction
+        || !QFileInfo(folder->path()).isDir() || !QFileInfo(folder->path()).isReadable()) {
+        return false;
+    }
+    auto definition = folder->definition();
+    if (definition.virtualFilesMode != Vfs::Off
+        || numberOfSyncJournals(definition.localPath) > 1) {
+        return false;
+    }
+    bool okBlack = false, okUndecided = false;
+    const auto black = folder->journalDb()->getSelectiveSyncList(SyncJournalDb::SelectiveSyncBlackList, &okBlack);
+    const auto undecided = folder->journalDb()->getSelectiveSyncList(SyncJournalDb::SelectiveSyncUndecidedList, &okUndecided);
+    if (!okBlack || !okUndecided || !black.isEmpty() || !undecided.isEmpty()) {
+        return false;
+    }
+    for (const auto *other : std::as_const(_folderMap)) {
+        if (other != folder && FolderDefinition::localPathsMatch(other->path(), folder->path())) {
+            return false;
+        }
+    }
+
+    const auto oldJournal = definition.absoluteJournalPath();
+    auto account = folder->accountState();
+    definition.syncDirection = direction;
+    definition.journalPath = definition.defaultJournalPath(account->account());
+    definition.paused = true;
+    if (definition.absoluteJournalPath() == oldJournal
+        || QFile::exists(definition.absoluteJournalPath())) {
+        // Never reuse another mode's state. A stale journal must be resolved
+        // explicitly before changing the connection.
+        return false;
+    }
+    auto vfs = createVfsFromPlugin(Vfs::Off);
+    if (!vfs) {
+        return false;
+    }
+#ifdef Q_OS_MACOS
+    auto access = Utility::MacSandboxPersistentAccess::createValidFromBookmarkData(definition.securityScopedBookmarkData);
+    if (!access) {
+        return false;
+    }
+#endif
+
+    // Replace just this connection, leaving local user files untouched.
+    // Its previous journal remains until the replacement settings are saved.
+    if (_scheduledFolders.removeAll(folder) > 0) {
+        Q_EMIT scheduleQueueChanged();
+    }
+    _disabledFolders.remove(folder);
+    unloadFolder(folder);
+    delete folder;
+    auto replacement = addFolderInternal(definition, account, std::move(vfs));
+#ifdef Q_OS_MACOS
+    replacement->setSecurityScopedAccess(std::move(access));
+#endif
+    replacement->saveToSettings();
+    // Journal is purely sync state, not user data. Do not reuse it on return.
+    for (const auto &suffix : {QString(), QStringLiteral(".ctmp"), QStringLiteral("-shm"),
+             QStringLiteral("-wal"), QStringLiteral("-journal")}) {
+        const auto path = oldJournal + suffix;
+        if (QFile::exists(path) && !QFile::remove(path)) {
+            qCWarning(lcFolderMan) << "Could not remove retired sync journal" << path;
+        }
+    }
+    Q_EMIT folderSyncStateChange(replacement);
+    Q_EMIT folderListChanged(_folderMap);
+    return true;
+}
+
 void FolderMan::removeFolder(Folder *folderToRemove)
 {
     if (!folderToRemove) {

@@ -357,6 +357,7 @@ public:
      * users to make existing files virtual.
      */
     [[nodiscard]] bool virtualFilesEnabled() const;
+    [[nodiscard]] FolderDefinition definition() const { return _definition; }
     [[nodiscard]] FolderDefinition::SyncDirection syncDirection() const { return _definition.syncDirection; }
     [[nodiscard]] bool isUploadOnly() const { return _definition.isUploadOnly(); }
     void setVirtualFilesEnabled(bool enabled);
