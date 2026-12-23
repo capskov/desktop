@@ -1,0 +1,98 @@
+name: CAP installed Windows client real Nextcloud test
+on:
+  push:
+    branches: [cap/one-way-sync]
+    paths:
+      - '.github/workflows/cap-windows-real-sync.yml'
+      - 'admin/cap/test_installed_windows_sync.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  server-rootfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Export official disposable server image (no user data)
+        run: |
+          docker pull nextcloud:35.0.4-apache
+          docker create --name cap-server-rootfs nextcloud:35.0.4-apache
+          docker export cap-server-rootfs | gzip -1 > cap-server-rootfs.tar.gz
+          sha256sum cap-server-rootfs.tar.gz > cap-server-rootfs.tar.gz.sha256
+          docker rm cap-server-rootfs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cap-disposable-server-rootfs
+          path: cap-server-rootfs.tar.gz*
+          retention-days: 2
+          compression-level: 0
+  windows-real-sync:
+    needs: server-rootfs
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      CAP_CI_PASSWORD: cap-ci-disposable-only-2026
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: cap-disposable-server-rootfs
+          path: server-rootfs
+      - uses: actions/download-artifact@v4
+        with:
+          name: CAP-UNVALIDATED-unsigned-test-only
+          path: cap-candidate
+          run-id: 51401485952
+          github-token: ${{ github.token }}
+      - name: Start official server in disposable WSL1, loopback only
+        shell: pwsh
+        run: |
+          $archive = "${{ github.workspace }}\server-rootfs\cap-server-rootfs.tar.gz"
+          $digest = (Get-Content "$archive.sha256" -Raw).Trim().Split(" ")[0]
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Server rootfs digest mismatch" }
+          $tar = "${{ github.workspace }}\server-rootfs\cap-server-rootfs.tar"
+          & 7z x $archive "-o${{ github.workspace }}\server-rootfs" -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wslRoot = Join-Path $env:RUNNER_TEMP "cap-server-wsl"
+          New-Item -ItemType Directory -Path $wslRoot -Force | Out-Null
+          & wsl.exe --import CAPNextcloudCI $wslRoot $tar --version 1
+          if ($LASTEXITCODE -ne 0) { throw "WSL1 server image import failed" }
+          & wsl.exe -d CAPNextcloudCI -u root -- bash -lc 'set -e; mkdir -p /var/www/html; cp -a /usr/src/nextcloud/. /var/www/html/; chown -R www-data:www-data /var/www/html; cd /var/www/html; su -s /bin/sh www-data -c "php occ maintenance:install --database sqlite --admin-user=cap-ci --admin-pass=cap-ci-disposable-only-2026"; su -s /bin/sh www-data -c "php occ config:system:set trusted_domains 1 --value=127.0.0.1:18843"; su -s /bin/sh www-data -c "php occ app:enable files_versions files_trashbin"; sed -i "s/^Listen 80$/Listen 127.0.0.1:18843/" /etc/apache2/ports.conf; sed -i "s/<VirtualHost \*:80>/<VirtualHost *:18843>/" /etc/apache2/sites-available/000-default.conf; mkdir -p /var/run/apache2 /var/lock/apache2; apache2ctl -t; apache2ctl -k start'
+          if ($LASTEXITCODE -ne 0) { throw "Disposable server initialization failed" }
+          $ready = $false
+          for ($i=0; $i -lt 30; $i++) {
+              try {
+                  $status = Invoke-RestMethod "http://127.0.0.1:18843/status.php" -TimeoutSec 3
+                  if ($status.installed -and !$status.maintenance) { $ready=$true; break }
+              } catch {}
+              Start-Sleep -Seconds 2
+          }
+          if (!$ready) { throw "Local WSL Nextcloud server did not start" }
+          Write-Host "Disposable Nextcloud $($status.versionstring) ready on loopback"
+
+      - name: Install retained candidate
+        shell: pwsh
+        run: |
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $digest = (Get-Content "$candidate.sha256" -Raw).Trim().Split(" ")[0]
+          if ((Get-FileHash $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "Installer digest mismatch" }
+          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "CAP install failed" }
+          $install = (Get-ItemProperty "HKCU:\Software\capskov\Nextcloud CAP Edition" -Name Install_Dir).Install_Dir
+          if ((Split-Path $install -Leaf) -ne "Nextcloud CAP Edition") { throw "Unexpected install destination" }
+          $cli = Join-Path $install "bin\nextcloudcapcmd.exe"
+          if (!(Test-Path $cli)) { throw "Installed CLI missing" }
+          "CAP_INSTALLED_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Test real installed Windows CLI against local Nextcloud
+        shell: pwsh
+        run: |
+          python admin/cap/test_installed_windows_sync.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stop disposable WSL1 server
+        if: always()
+        shell: pwsh
+        run: |
+          wsl.exe --terminate CAPNextcloudCI
+          wsl.exe --unregister CAPNextcloudCI
