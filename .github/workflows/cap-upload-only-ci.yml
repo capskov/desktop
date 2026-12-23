@@ -54,3 +54,35 @@ jobs:
           useradd -m -s /bin/bash test
           chown -R test:test .
           su -c 'xvfb-run ctest --output-on-failure' test
+
+  dav-preconditions:
+    name: Real Nextcloud conditional DAV requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - name: Start disposable Nextcloud 35.0.4
+        run: |
+          export CAP_CI_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$CAP_CI_PASSWORD"
+          echo "CAP_CI_PASSWORD=$CAP_CI_PASSWORD" >> "$GITHUB_ENV"
+          docker run -d --name cap-dav-ci -p 127.0.0.1:8080:80 \
+            -e SQLITE_DATABASE=capci -e NEXTCLOUD_ADMIN_USER=cap-ci \
+            -e NEXTCLOUD_ADMIN_PASSWORD="$CAP_CI_PASSWORD" \
+            -e NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 \
+            nextcloud:35.0.4-apache
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8080/status.php | grep -q '"installed":true'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Disposable Nextcloud did not become ready."
+          exit 1
+      - name: Verify conditional DAV semantics
+        run: python3 admin/cap/test_dav_preconditions.py
+      - name: Stop disposable server
+        if: always()
+        run: docker rm -f -v cap-dav-ci || true
