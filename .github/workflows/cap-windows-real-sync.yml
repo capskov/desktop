@@ -9,25 +9,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  server-rootfs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Export official disposable server image (no user data)
-        run: |
-          docker pull nextcloud:35.0.4-apache
-          docker create --name cap-server-rootfs nextcloud:35.0.4-apache
-          docker export cap-server-rootfs | gzip -1 > cap-server-rootfs.tar.gz
-          sha256sum cap-server-rootfs.tar.gz > cap-server-rootfs.tar.gz.sha256
-          docker rm cap-server-rootfs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cap-disposable-server-rootfs
-          path: cap-server-rootfs.tar.gz*
-          retention-days: 2
-          compression-level: 0
   windows-real-sync:
-    needs: server-rootfs
     runs-on: windows-2022
     timeout-minutes: 25
     env:
@@ -40,6 +22,8 @@ jobs:
         with:
           name: cap-disposable-server-rootfs
           path: server-rootfs
+          run-id: 51420049485
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: CAP-UNVALIDATED-unsigned-test-only
@@ -59,7 +43,7 @@ jobs:
           New-Item -ItemType Directory -Path $wslRoot -Force | Out-Null
           & wsl.exe --import CAPNextcloudCI $wslRoot $tar --version 1
           if ($LASTEXITCODE -ne 0) { throw "WSL1 server image import failed" }
-          & wsl.exe -d CAPNextcloudCI -u root -- bash -lc 'set -e; mkdir -p /var/www/html; cp -a /usr/src/nextcloud/. /var/www/html/; chown -R www-data:www-data /var/www/html; cd /var/www/html; su -s /bin/sh www-data -c "php occ maintenance:install --database sqlite --admin-user=cap-ci --admin-pass=cap-ci-disposable-only-2026"; su -s /bin/sh www-data -c "php occ config:system:set trusted_domains 1 --value=127.0.0.1:18843"; su -s /bin/sh www-data -c "php occ app:enable files_versions files_trashbin"; sed -i "s/^Listen 80$/Listen 127.0.0.1:18843/" /etc/apache2/ports.conf; sed -i "s/<VirtualHost \*:80>/<VirtualHost *:18843>/" /etc/apache2/sites-available/000-default.conf; mkdir -p /var/run/apache2 /var/lock/apache2; apache2ctl -t; apache2ctl -k start'
+          & wsl.exe -d CAPNextcloudCI -u root -- bash -lc 'set -e; export PHP_MEMORY_LIMIT=512M PHP_UPLOAD_LIMIT=512M PHP_OPCACHE_MEMORY_CONSUMPTION=128 APACHE_BODY_LIMIT=1073741824; mkdir -p /var/www/html; cp -a /usr/src/nextcloud/. /var/www/html/; chown -R www-data:www-data /var/www/html; cd /var/www/html; su -s /bin/sh www-data -c "php occ maintenance:install --database sqlite --admin-user=cap-ci --admin-pass=cap-ci-disposable-only-2026"; su -s /bin/sh www-data -c "php occ config:system:set trusted_domains 1 --value=127.0.0.1:18843"; su -s /bin/sh www-data -c "php occ app:enable files_versions files_trashbin"; sed -i "s/^Listen 80$/Listen 127.0.0.1:18843/" /etc/apache2/ports.conf; sed -i "s/<VirtualHost \*:80>/<VirtualHost *:18843>/" /etc/apache2/sites-available/000-default.conf; mkdir -p /var/run/apache2 /var/lock/apache2; apache2ctl -t; apache2ctl -k start'
           if ($LASTEXITCODE -ne 0) { throw "Disposable server initialization failed" }
           $ready = $false
           for ($i=0; $i -lt 30; $i++) {
