@@ -26,8 +26,56 @@ Validation gates before any installation:
    first sync with existing matching directory trees; test non-conflicting modification and repeated scans.
 4. Verify on a disposable Windows test client with real Nextcloud test account/folder.
 5. Add per-folder desktop UI, persisted mode, explicit transition reconciliation.
-6. Decide whether a separate send-only mirror mode should propagate local deletions,
-   with deletion preview and recovery controls; do not silently conflate modes.
+6. Implement the now-confirmed separate send-only mirror mode, including guarded
+   local deletion/rename propagation, deletion preview and recovery controls.
 7. Only then package a separately versioned Windows release.
 
 No test against a real NAS has been performed and no production settings have changed.
+
+
+## Confirmed product scope (2026-12-23)
+
+The user wants both upload-only variants, selectable independently on each classic
+folder sync connection. Keep existing two-way connections as the default.
+
+| Event | Two-way (existing default) | Upload mirror | Upload backup |
+| --- | --- | --- | --- |
+| New local file | Upload | Upload | Upload |
+| Local edit | Upload | Upload | Upload |
+| Local rename | Synchronize | Remote rename when safe | Upload new name; retain old |
+| Local deletion | Synchronize | Delete previously synchronized remote item, conditional on unchanged identity and content | Retain remote |
+| Server-only new item | Download | Do not download or implicitly delete | Do not download or implicitly delete |
+| Server-side edit/rename/deletion | Existing sync rules | Never modify local source; surface divergence/conflict | Never modify local source; surface divergence/conflict |
+| Both sides edited | Existing conflict handling | Preserve both, ask before overwriting changed remote | Preserve both, ask before overwriting changed remote |
+
+Mirror means an explicitly observed local deletion, not treating every
+server-only file on the first run as a deletion. For a shared or remote-changed
+item, stop rather than guessing. For folder removal, prove that deleting the
+folder cannot delete untracked or independently modified descendants. Prefer
+conditional file deletes and delete verified empty folders only; no recursive
+unconditional DELETE. Use server trash/version mechanisms, mass-delete warnings,
+and conditional request tests (including a race between discovery and write).
+A local rename with an unsuccessful destination transfer must not lose the old
+remote path. Where safe, use a conditional server MOVE with destination overwrite
+disabled, otherwise retain the old copy until a successful verified transfer.
+
+Mode selection:
+- Per folder, not per account. Other connections retain their own modes and watchers.
+- Only change mode while the selected connection is paused and idle.
+- Experimental single-way modes initially support classic/full file sync only;
+  leave virtual/on-demand exchange folders in their existing two-way mode.
+- Explicit transition preview: establish/validate a new journal baseline rather
+  than misinterpreting historic backup-only items as mirror deletions. Avoid
+  re-uploading matching files; no global or server-side scanning changes.
+- Explicitly warn on returning to two-way, since server-originated changes can
+  again affect local files. Do not silently change a live connection.
+- Unknown settings and older client versions must fail closed, not silently
+  revert the single-way folder to two-way.
+- Keep the normal Nextcloud upload engine, chunking, auth, certificate validation,
+  progress and error reporting. Test changes on disposable folders before any
+  work PC deployment.
+
+Phase 1 implementation is still CLI-only backup and not compile-tested at the
+time this scope is recorded. Phase 2 adds mirror, persisted per-folder mode,
+desktop menu and safe baseline transitions; integration and Windows validation
+are mandatory before a release.
