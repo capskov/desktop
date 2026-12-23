@@ -146,6 +146,228 @@ jobs:
 
               & ctest --output-on-failure --timeout 300
               $testExit = $LASTEXITCODE
+              if ($testExit -ne 0 -and (Test-Path "Testing/Temporary/LastTestsFailed.log")) {
+                  $failures = @(Get-Content "Testing/Temporary/LastTestsFailed.log")
+                  # This pre-existing UI suite passed the previous two identical builds.
+                  # Retry only this isolated intermittent failure once; do not skip it or retry core failures.
+                  if ($failures.Count -eq 1 -and $failures[0] -match '^\d+:ShareModelTest
+                  # Qt GUI-subsystem failures may not print CTest stdout.
+                  foreach ($suite in @("UpdaterTest", "NextcloudCmdProvisioningTest", "UpdateChannelTest", "UriSchemeHandlerTest", "ShareModelTest")) {
+                      $report = Join-Path $buildFolder "$suite-diagnostic.txt"
+                      $process = Start-Process -FilePath "$binFolder\$suite.exe" -ArgumentList @("-o", "$report,txt") -Wait -PassThru -WorkingDirectory $binFolder
+                      if (Test-Path $report) { Get-Content $report }
+                      Write-Host "$suite diagnostic exit code $($process.ExitCode)"
+                  }
+                  exit $testExit
+              }
+          
+          }
+
+          runTests
+
+      - name: Build CAP candidate package (not a release)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        shell: pwsh
+        run: |
+          $root = "${{ github.workspace }}"
+          $target = Join-Path $root "${{ env.CRAFT_TARGET }}"
+          $dest = Join-Path $root "cap-candidate"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          # Override only the disposable runner's packaging blueprint.
+          $blueprints = @(Get-ChildItem -Path @("$target", "$root\craft-clone") -Filter nextcloud-client.py -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { (Get-Content $_.FullName -Raw).Contains('self.defines["appname"] = "nextcloud"') })
+          if ($blueprints.Count -ne 1) { throw "Expected a unique Nextcloud packaging blueprint, found $($blueprints.Count)" }
+          $blueprint = $blueprints[0].FullName
+          Write-Host "CAP package blueprint: $blueprint"
+          $source = Get-Content $blueprint -Raw
+          # Upstream blueprint uses os.path in createPackage without importing os.
+          $source = "import os" + [Environment]::NewLine + $source
+          $source = $source.Replace('self.defines["appname"] = "nextcloud"', 'self.defines["appname"] = "nextcloudcap"')
+          $source = $source.Replace('self.defines["company"] = "Nextcloud GmbH"', 'self.defines["company"] = "capskov"')
+          $replacement = @(
+              'self.applicationExecutable = "nextcloudcap"'
+              '        self.defines["productname"] = "Nextcloud CAP Edition"'
+              '        self.defines["version"] = "35.0.6-cap.1"'
+              '        self.defines["website"] = "https://github.com/capskov/desktop"'
+              '        self.defines["setupname"] = self.packageDestinationDir() / "Nextcloud-CAP-Edition-35.0.6-cap.1-x64"'
+          ) -join [Environment]::NewLine
+          $source = $source.Replace('self.applicationExecutable = "nextcloud"', $replacement)
+          if (!$source.Contains('self.applicationExecutable = "nextcloudcap"') -or !$source.Contains('self.defines["productname"] = "Nextcloud CAP Edition"')) { throw "CAP branding override failed" }
+          Set-Content -Path $blueprint -Value $source -Encoding utf8
+          python -m py_compile $blueprint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $config = "${{ env.CRAFT_MASTER_CONFIG }}"
+          $ini = Get-Content $config -Raw
+          $ini = $ini.Replace('[windows-msvc2022_64-cl]', "[windows-msvc2022_64-cl]" + [Environment]::NewLine + "Packager/Destination = $dest")
+          Set-Content $config -Value $ini -Encoding utf8
+          function craft() {
+              python "${{ env.CRAFT_MASTER_LOCATION }}\CraftMaster.py" --config $config --target ${{ env.CRAFT_TARGET }} -c $args
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          craft nsis
+          craft 7zip-base
+          craft --src-dir $root --package nextcloud-client
+          $installer = Join-Path $dest "Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          if (!(Test-Path $installer)) { throw "Expected CAP candidate installer missing" }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $installer -Leaf)" | Set-Content "$installer.sha256" -Encoding ascii
+          Get-AuthenticodeSignature $installer | Select-Object Status, StatusMessage
+          Copy-Item "$root\COPYING*" $dest -ErrorAction Stop
+          "Candidate only; unsigned; source: https://github.com/capskov/desktop/commit/${{ github.sha }}; original Nextcloud code GPL; shell integration and real-server installed-client validation pending." | Set-Content "$dest\CANDIDATE.txt"
+
+      - name: Install candidate in disposable runner
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        shell: pwsh
+        run: |
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $install = Join-Path $env:RUNNER_TEMP "CAP-Installed"
+          if (Test-Path $install) { throw "Test installation directory already exists" }
+          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser /D=$install" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
+          $exe = Join-Path $install "bin\nextcloudcap.exe"
+          $cmd = Join-Path $install "bin\nextcloudcapcmd.exe"
+          if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing" }
+          if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
+          (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
+          # Do not let the Craft build tree mask missing runtime DLLs in the installer.
+          $env:PATH = "$install\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $out = Join-Path $env:RUNNER_TEMP "cap-cmd-help.txt"
+          $err = Join-Path $env:RUNNER_TEMP "cap-cmd-help-error.txt"
+          $test = Start-Process -FilePath $cmd -ArgumentList "--help" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          $helpText = (Get-Content $out -Raw) + (Get-Content $err -Raw)
+          Write-Host $helpText
+          if ($test.ExitCode -ne 0 -or !$helpText.Contains("--experimental-upload-only") -or !$helpText.Contains("--experimental-upload-mirror")) { throw "Installed CLI smoke test failed" }
+          $uninstaller = Join-Path $install "uninstall.exe"
+          if (!(Test-Path $uninstaller)) { throw "Candidate uninstaller missing" }
+          $p = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate uninstall returned $($p.ExitCode)" }
+
+      - name: Upload tested candidate (CI artifact only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CAP-unsigned-Windows-candidate
+          path: |
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe.sha256
+            cap-candidate/COPYING*
+            cap-candidate/CANDIDATE.txt
+          if-no-files-found: error
+          retention-days: 7
+) {
+                      Write-Warning "ShareModelTest failed on first pass; repeating the unchanged suite once."
+                      & ctest -R '^ShareModelTest
+                  # Qt GUI-subsystem failures may not print CTest stdout.
+                  foreach ($suite in @("UpdaterTest", "NextcloudCmdProvisioningTest", "UpdateChannelTest", "UriSchemeHandlerTest")) {
+                      $report = Join-Path $buildFolder "$suite-diagnostic.txt"
+                      $process = Start-Process -FilePath "$binFolder\$suite.exe" -ArgumentList @("-o", "$report,txt") -Wait -PassThru -WorkingDirectory $binFolder
+                      if (Test-Path $report) { Get-Content $report }
+                      Write-Host "$suite diagnostic exit code $($process.ExitCode)"
+                  }
+                  exit $testExit
+              }
+          
+          }
+
+          runTests
+
+      - name: Build CAP candidate package (not a release)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        shell: pwsh
+        run: |
+          $root = "${{ github.workspace }}"
+          $target = Join-Path $root "${{ env.CRAFT_TARGET }}"
+          $dest = Join-Path $root "cap-candidate"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          # Override only the disposable runner's packaging blueprint.
+          $blueprints = @(Get-ChildItem -Path @("$target", "$root\craft-clone") -Filter nextcloud-client.py -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { (Get-Content $_.FullName -Raw).Contains('self.defines["appname"] = "nextcloud"') })
+          if ($blueprints.Count -ne 1) { throw "Expected a unique Nextcloud packaging blueprint, found $($blueprints.Count)" }
+          $blueprint = $blueprints[0].FullName
+          Write-Host "CAP package blueprint: $blueprint"
+          $source = Get-Content $blueprint -Raw
+          # Upstream blueprint uses os.path in createPackage without importing os.
+          $source = "import os" + [Environment]::NewLine + $source
+          $source = $source.Replace('self.defines["appname"] = "nextcloud"', 'self.defines["appname"] = "nextcloudcap"')
+          $source = $source.Replace('self.defines["company"] = "Nextcloud GmbH"', 'self.defines["company"] = "capskov"')
+          $replacement = @(
+              'self.applicationExecutable = "nextcloudcap"'
+              '        self.defines["productname"] = "Nextcloud CAP Edition"'
+              '        self.defines["version"] = "35.0.6-cap.1"'
+              '        self.defines["website"] = "https://github.com/capskov/desktop"'
+              '        self.defines["setupname"] = self.packageDestinationDir() / "Nextcloud-CAP-Edition-35.0.6-cap.1-x64"'
+          ) -join [Environment]::NewLine
+          $source = $source.Replace('self.applicationExecutable = "nextcloud"', $replacement)
+          if (!$source.Contains('self.applicationExecutable = "nextcloudcap"') -or !$source.Contains('self.defines["productname"] = "Nextcloud CAP Edition"')) { throw "CAP branding override failed" }
+          Set-Content -Path $blueprint -Value $source -Encoding utf8
+          python -m py_compile $blueprint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $config = "${{ env.CRAFT_MASTER_CONFIG }}"
+          $ini = Get-Content $config -Raw
+          $ini = $ini.Replace('[windows-msvc2022_64-cl]', "[windows-msvc2022_64-cl]" + [Environment]::NewLine + "Packager/Destination = $dest")
+          Set-Content $config -Value $ini -Encoding utf8
+          function craft() {
+              python "${{ env.CRAFT_MASTER_LOCATION }}\CraftMaster.py" --config $config --target ${{ env.CRAFT_TARGET }} -c $args
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          craft nsis
+          craft 7zip-base
+          craft --src-dir $root --package nextcloud-client
+          $installer = Join-Path $dest "Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          if (!(Test-Path $installer)) { throw "Expected CAP candidate installer missing" }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $installer -Leaf)" | Set-Content "$installer.sha256" -Encoding ascii
+          Get-AuthenticodeSignature $installer | Select-Object Status, StatusMessage
+          Copy-Item "$root\COPYING*" $dest -ErrorAction Stop
+          "Candidate only; unsigned; source: https://github.com/capskov/desktop/commit/${{ github.sha }}; original Nextcloud code GPL; shell integration and real-server installed-client validation pending." | Set-Content "$dest\CANDIDATE.txt"
+
+      - name: Install candidate in disposable runner
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        shell: pwsh
+        run: |
+          $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
+          $install = Join-Path $env:RUNNER_TEMP "CAP-Installed"
+          if (Test-Path $install) { throw "Test installation directory already exists" }
+          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser /D=$install" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
+          $exe = Join-Path $install "bin\nextcloudcap.exe"
+          $cmd = Join-Path $install "bin\nextcloudcapcmd.exe"
+          if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing" }
+          if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
+          (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
+          # Do not let the Craft build tree mask missing runtime DLLs in the installer.
+          $env:PATH = "$install\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $out = Join-Path $env:RUNNER_TEMP "cap-cmd-help.txt"
+          $err = Join-Path $env:RUNNER_TEMP "cap-cmd-help-error.txt"
+          $test = Start-Process -FilePath $cmd -ArgumentList "--help" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          $helpText = (Get-Content $out -Raw) + (Get-Content $err -Raw)
+          Write-Host $helpText
+          if ($test.ExitCode -ne 0 -or !$helpText.Contains("--experimental-upload-only") -or !$helpText.Contains("--experimental-upload-mirror")) { throw "Installed CLI smoke test failed" }
+          $uninstaller = Join-Path $install "uninstall.exe"
+          if (!(Test-Path $uninstaller)) { throw "Candidate uninstaller missing" }
+          $p = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Candidate uninstall returned $($p.ExitCode)" }
+
+      - name: Upload tested candidate (CI artifact only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CAP-unsigned-Windows-candidate
+          path: |
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe.sha256
+            cap-candidate/COPYING*
+            cap-candidate/CANDIDATE.txt
+          if-no-files-found: error
+          retention-days: 7
+ --output-on-failure --timeout 300
+                      $testExit = $LASTEXITCODE
+                  }
+              }
               if ($testExit -ne 0) {
                   # Qt GUI-subsystem failures may not print CTest stdout.
                   foreach ($suite in @("UpdaterTest", "NextcloudCmdProvisioningTest", "UpdateChannelTest", "UriSchemeHandlerTest")) {
