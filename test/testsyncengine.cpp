@@ -133,6 +133,32 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
     }
 
+    void testExperimentalUploadOnly()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().insert("A/local-new");
+        fakeFolder.localModifier().appendByte("B/b1");
+        fakeFolder.localModifier().remove("C/c1");
+        fakeFolder.remoteModifier().insert("A/remote-new");
+        fakeFolder.remoteModifier().remove("A/a1");
+        fakeFolder.remoteModifier().appendByte("C/c2");
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("A/local-new"));
+        QVERIFY(remoteAfter.find("C/c1"));
+        QVERIFY(remoteAfter.find("A/remote-new"));
+        QVERIFY(!remoteAfter.find("A/a1"));
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        remoteAfter = fakeFolder.currentRemoteState();
+        QVERIFY(remoteAfter.find("C/c1"));
+    }
+
     void testDirDownload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);

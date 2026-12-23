@@ -614,6 +614,12 @@ void ProcessDirectoryJob::processFile(PathTuple path,
                            << " | live photo: " << dbEntry._isLivePhoto << "//" << serverEntry.isLivePhoto
                            << " | metadata missing: /" << localEntry.isMetadataMissing << '/';
 
+    // Backup mode never downloads a server-only path or removes it remotely.
+    if (_discoveryData->_syncOptions._experimentalUploadOnly
+        && !localEntry.isValid() && _queryLocal != ParentNotChanged) {
+        return;
+    }
+
     if (_discoveryData->isRenamed(path._original)) {
         qCDebug(lcDisco) << "Ignoring renamed";
         return; // Ignore this.
@@ -1669,6 +1675,10 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
 
     // Function to gradually check conditions for accepting a move-candidate
     auto moveCheck = [&]() {
+        // Keep the old remote name; upload a fresh copy at the new local name.
+        if (_discoveryData->_syncOptions._experimentalUploadOnly) {
+            return false;
+        }
         if (!base.isValid()) {
             qCInfo(lcDisco) << "Not a move, no item in db with inode" << localEntry.inode;
             return false;
@@ -2658,6 +2668,9 @@ void ProcessDirectoryJob::setupDbPinStateActions(SyncJournalFileRecord &record)
 bool ProcessDirectoryJob::maybeRenameForWindowsCompatibility(const QString &absoluteFileName,
                                                              CSYNC_EXCLUDE_TYPE excludeReason)
 {
+    if (_discoveryData->_syncOptions._experimentalUploadOnly) {
+        return false; // Report incompatible names without changing local files.
+    }
     auto result = true;
 
     const auto leadingAndTrailingSpacesFilesAllowed = !_discoveryData->_shouldEnforceWindowsFileNameCompatibility || _discoveryData->_leadingAndTrailingSpacesFilesAllowed.contains(absoluteFileName);

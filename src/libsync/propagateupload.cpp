@@ -335,6 +335,10 @@ void PropagateUploadFileCommon::slotComputeContentChecksum()
     // probably temporary one.
     _item->_modtime = FileSystem::getModTime(filePath);
     if (_item->_modtime <= 0) {
+        if (propagator()->syncOptions()._experimentalUploadOnly) {
+            slotOnErrorStartFolderUnlock(SyncFileItem::NormalError, tr("Upload-only: file has an invalid modification time."));
+            return;
+        }
         const auto now = QDateTime::currentSecsSinceEpoch();
         qCInfo(lcPropagateUpload) << "File" << _item->_file << "has invalid modification time of" << _item->_modtime << "-- trying to update it to" << now;
         if (FileSystem::setModTime(filePath, now)) {

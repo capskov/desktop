@@ -376,6 +376,7 @@ private:
 
     // true if there is at leasr one file with instruction REMOVE
     bool _hasRemoveFile = false;
+    bool _uploadOnlySkippedConflict = false;
 
     // If ignored files should be ignored
     bool _ignore_hidden_files = false;

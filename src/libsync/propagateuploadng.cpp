@@ -308,6 +308,10 @@ void PropagateUploadFileNG::finishUpload()
     // If we changed the file name, we must store the changed filename in the remote folder, not the original one.
     const auto destination = QDir::cleanPath(propagator()->account()->davUrl().path() + propagator()->fullRemotePath(_fileToUpload._file));
     auto headers = PropagateUploadFileCommon::headers();
+    if (propagator()->syncOptions()._experimentalUploadOnly
+        && _item->_instruction == CSYNC_INSTRUCTION_NEW) {
+        headers[QByteArrayLiteral("Overwrite")] = QByteArrayLiteral("F");
+    }
 
     // "If-Match applies to the source, but we are interested in comparing the etag of the destination
     const auto ifMatch = headers.take(QByteArrayLiteral("If-Match"));

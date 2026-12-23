@@ -78,6 +78,7 @@ struct CmdOptions
     bool useNetrc = false;
     bool interactive = false;
     bool ignoreHiddenFiles = false;
+    bool experimentalUploadOnly = false;
     QString exclude;
     QString excludeAnchored;
     QString unsyncedfolders;
@@ -181,6 +182,7 @@ void help()
     std::cout << std::endl;
     std::cout << "Options:" << std::endl;
     std::cout << "  --silent, -s           Don't be so verbose" << std::endl;
+    std::cout << "  --experimental-upload-only  Only upload new/changed files; keep deletions and conflicts untouched. Test folders only." << std::endl;
     std::cout << "  --httpproxy [proxy]    Specify a http proxy to use." << std::endl;
     std::cout << "                         Proxy is http://server:port" << std::endl;
     std::cout << "  --trust                Trust the SSL certification." << std::endl;
@@ -287,6 +289,8 @@ CommandMode parseOptions(const QStringList &app_args, CmdOptions *options)
             options->proxy = it.next();
         } else if (option == u"-s"_s || option == u"--silent"_s) {
             options->silent = true;
+        } else if (option == u"--experimental-upload-only"_s) {
+            options->experimentalUploadOnly = true;
         } else if (option == u"--trust"_s) {
             options->trustSSL = true;
         } else if (option == u"-n"_s) {
@@ -683,7 +687,20 @@ restart_sync:
     }
 
     Cmd cmd;
-    QString dbPath = options.source_dir + SyncJournalDb::makeDbName(options.source_dir, credentialFreeUrl, folder, user);
+    QString dbPath = options.source_dir + SyncJournalDb::makeDbName(options.source_dir, credentialFreeUrl, folder,
+        options.experimentalUploadOnly ? user + QStringLiteral(":experimental-upload-only") : user);
+    if (options.experimentalUploadOnly) {
+        // Never operate alongside a separate client journal in the same source
+        // folder. The mode is deliberately limited to an isolated test folder.
+        const auto journals = QDir(options.source_dir).entryList(
+            {QStringLiteral(".sync_*.db")}, QDir::Files | QDir::Hidden);
+        for (const auto &name : journals) {
+            if (name != QFileInfo(dbPath).fileName()) {
+                qCritical() << "Experimental upload-only refuses a folder with another sync journal";
+                return EXIT_FAILURE;
+            }
+        }
+    }
     SyncJournalDb db(dbPath);
 
     if (!selectiveSyncList.empty()) {
@@ -694,6 +711,7 @@ restart_sync:
     syncOptions.fillFromEnvironmentVariables();
     syncOptions.verifyChunkSizes();
     syncOptions.setIsCmd(true);
+    syncOptions._experimentalUploadOnly = options.experimentalUploadOnly;
     SyncEngine engine(account, options.source_dir, syncOptions, folder, &db);
     engine.setIgnoreHiddenFiles(options.ignoreHiddenFiles);
     engine.setNetworkLimits(options.uplimit, options.downlimit);

@@ -325,6 +325,42 @@ void SyncEngine::caseClashConflictRecordMaintenance()
 
 void OCC::SyncEngine::slotItemDiscovered(const OCC::SyncFileItemPtr &item)
 {
+    if (_syncOptions._experimentalUploadOnly) {
+        const auto instruction = item->_instruction;
+        const bool upload = item->_direction == SyncFileItem::Up
+            && (instruction == CSYNC_INSTRUCTION_NEW || instruction == CSYNC_INSTRUCTION_SYNC)
+            && !item->isEncrypted() && item->_renameTarget.isEmpty();
+        if (instruction == CSYNC_INSTRUCTION_UPDATE_METADATA
+            && item->_direction == SyncFileItem::Down && !item->isEncrypted()) {
+            // Reconcile matching items in the journal only; never chmod or
+            // set timestamps on the local source as the normal Down path does.
+            const QFileInfo local(_localPath + item->_file);
+            const bool matching = local.exists() && !local.isSymLink()
+                && local.isDir() == item->isDirectory()
+                && (local.isDir() || (local.size() == item->_size
+                    && FileSystem::getModTime(local.absoluteFilePath()) == item->_modtime));
+            if (matching) {
+                auto rec = item->toSyncJournalFileRecordWithInode(local.absoluteFilePath());
+                if (!_journal->setFileRecord(rec)) {
+                    _uploadOnlySkippedConflict = true;
+                    Q_EMIT syncError(tr("Cannot record matching upload-only item: %1").arg(item->_file), ErrorCategory::GenericError);
+                }
+            }
+            _hasNoneFiles = true;
+            return;
+        }
+        if (!upload && instruction != CSYNC_INSTRUCTION_NONE
+            && instruction != CSYNC_INSTRUCTION_IGNORE && instruction != CSYNC_INSTRUCTION_ERROR) {
+            qCInfo(lcEngine) << "Upload-only: blocked operation" << item->_file << instruction << item->_direction;
+            if (instruction == CSYNC_INSTRUCTION_CONFLICT || instruction == CSYNC_INSTRUCTION_TYPE_CHANGE
+                || (item->_direction == SyncFileItem::Down && QFileInfo::exists(_localPath + item->_file))) {
+                _uploadOnlySkippedConflict = true;
+                Q_EMIT syncError(tr("Upload-only: remote change or conflict skipped: %1").arg(item->_file), ErrorCategory::GenericError);
+            }
+            _hasNoneFiles = true;
+            return;
+        }
+    }
     Q_EMIT itemDiscovered(item);
 
     if (Utility::isConflictFile(item->_file)) {
@@ -526,6 +562,12 @@ void SyncEngine::startSync()
     if (s_anySyncRunning || _syncRunning) {
         return;
     }
+    if (_syncOptions._experimentalUploadOnly
+        && (_syncOptions._vfs->mode() != Vfs::Off || _account->capabilities().clientSideEncryptionAvailable())) {
+        Q_EMIT syncError(tr("Experimental upload-only requires classic synchronization without end-to-end encryption."), ErrorCategory::GenericError);
+        Q_EMIT finished(false);
+        return;
+    }
     const auto currentEncryptionStatus = EncryptionStatusEnums::toDbEncryptionStatus(EncryptionStatusEnums::fromEndToEndEncryptionApiVersion(_account->capabilities().clientSideEncryptionVersion()));
     [[maybe_unused]] const auto result = _journal->listAllE2eeFoldersWithEncryptionStatusLessThan(static_cast<int>(currentEncryptionStatus), [this](const SyncJournalFileRecord &record) {
         _journal->schedulePathForRemoteDiscovery(record.path());
@@ -538,6 +580,7 @@ void SyncEngine::startSync()
 
     _hasNoneFiles = false;
     _hasRemoveFile = false;
+    _uploadOnlySkippedConflict = false;
     _seenConflictFiles.clear();
 
     _progressInfo->reset();
@@ -857,7 +900,7 @@ void SyncEngine::slotDiscoveryFinished()
         return;
     }
 
-    if (!_remnantReadOnlyFolders.isEmpty()) {
+    if (!_syncOptions._experimentalUploadOnly && !_remnantReadOnlyFolders.isEmpty()) {
         handleRemnantReadOnlyFolders();
     }
 
@@ -947,7 +990,7 @@ void SyncEngine::slotPropagationFinished(OCC::SyncFileItem::Status status)
     _progressInfo->_status = ProgressInfo::Done;
     Q_EMIT transmissionProgress(*_progressInfo);
 
-    finalize(status == SyncFileItem::Success);
+    finalize(status == SyncFileItem::Success && !_uploadOnlySkippedConflict);
 }
 
 void SyncEngine::finalize(bool success)
@@ -1054,7 +1097,7 @@ void SyncEngine::finishSync()
     auto databaseFingerprint = _journal->dataFingerprint();
     // If databaseFingerprint is empty, this means that there was no information in the database
     // (for example, upgrading from a previous version, or first sync, or server not supporting fingerprint)
-    if (!databaseFingerprint.isEmpty() && _discoveryPhase
+    if (!_syncOptions._experimentalUploadOnly && !databaseFingerprint.isEmpty() && _discoveryPhase
         && _discoveryPhase->_dataFingerprint != databaseFingerprint) {
         qCInfo(lcEngine) << "data fingerprint changed, assume restore from backup" << databaseFingerprint << _discoveryPhase->_dataFingerprint;
         restoreOldFiles(_syncItems);
@@ -1079,6 +1122,23 @@ void SyncEngine::finishSync()
         _anotherSyncNeeded = ImmediateFollowUp;
     }
 
+    if (_syncOptions._experimentalUploadOnly) {
+        // Fail closed if the reconciliation phase ever queues a forbidden transfer.
+        for (const auto &item : std::as_const(_syncItems)) {
+            const auto instruction = item->_instruction;
+            if (instruction == CSYNC_INSTRUCTION_IGNORE || instruction == CSYNC_INSTRUCTION_ERROR
+                || instruction == CSYNC_INSTRUCTION_NONE) {
+                continue;
+            }
+            if (item->_direction != SyncFileItem::Up
+                || (instruction != CSYNC_INSTRUCTION_NEW && instruction != CSYNC_INSTRUCTION_SYNC)
+                || item->isEncrypted() || !item->_renameTarget.isEmpty()) {
+                Q_EMIT syncError(tr("Upload-only safety guard blocked the sync before propagation."), ErrorCategory::GenericError);
+                finalize(false);
+                return;
+            }
+        }
+    }
     Q_ASSERT(std::is_sorted(_syncItems.begin(), _syncItems.end()));
 
     qCInfo(lcEngine) << "#### Reconcile (aboutToPropagate) #################################################### " << _stopWatch.addLapTime(QStringLiteral("Reconcile (aboutToPropagate)")) << "ms";

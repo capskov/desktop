@@ -90,6 +90,15 @@ void PropagateUploadFileV1::startNextChunk()
     }
     qint64 fileSize = _fileToUpload._size;
     auto headers = PropagateUploadFileCommon::headers();
+    if (propagator()->syncOptions()._experimentalUploadOnly) {
+        if (_chunkCount > 1) {
+            abortWithError(SyncFileItem::NormalError, tr("Experimental upload-only does not support legacy chunk uploads."));
+            return;
+        }
+        if (_item->_instruction == CSYNC_INSTRUCTION_NEW) {
+            headers[QByteArrayLiteral("If-None-Match")] = QByteArrayLiteral("*");
+        }
+    }
     headers[QByteArrayLiteral("OC-Total-Length")] = QByteArray::number(fileSize);
     headers[QByteArrayLiteral("OC-Chunk-Size")] = QByteArray::number(chunkSize());
 

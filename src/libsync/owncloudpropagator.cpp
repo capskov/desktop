@@ -1535,7 +1535,9 @@ void PropagateDirectory::slotSubJobsFinished(SyncFileItem::Status status)
         if (!folderPathContainsSymlink
             && (_item->_instruction == CSYNC_INSTRUCTION_RENAME || _item->_instruction == CSYNC_INSTRUCTION_NEW
                 || _item->_instruction == CSYNC_INSTRUCTION_UPDATE_METADATA)) {
-            if (!_item->_remotePerm.isNull() &&
+            if (propagator()->syncOptions()._experimentalUploadOnly) {
+                // A successful upload may update the journal, never local permissions.
+            } else if (!_item->_remotePerm.isNull() &&
                 !_item->_remotePerm.hasPermissionsForReadWrite()) {
                 try {
                     if (const auto fileName = propagator()->fullLocalPath(_item->_file); FileSystem::fileExists(fileName)) {
