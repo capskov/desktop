@@ -214,6 +214,11 @@ jobs:
           craft nsis
           craft 7zip-base
           craft --src-dir $root --package nextcloud-client
+          $archive = Join-Path $target "build\nextcloud-client\archive"
+          Get-ChildItem -Path $archive -Recurse -File -Filter "nextcloudcap*.exe" | Select-Object FullName,Length
+          if (!(Test-Path (Join-Path $archive "bin\nextcloudcap.exe")) -or !(Test-Path (Join-Path $archive "bin\nextcloudcapcmd.exe"))) {
+              throw "CAP binaries missing from packaged payload"
+          }
           $installer = Join-Path $dest "Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
           if (!(Test-Path $installer)) { throw "Expected CAP candidate installer missing" }
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
@@ -222,18 +227,52 @@ jobs:
           Copy-Item "$root\COPYING*" $dest -ErrorAction Stop
           "Candidate only; unsigned; source: https://github.com/capskov/desktop/commit/${{ github.sha }}; original Nextcloud code GPL; shell integration and real-server installed-client validation pending." | Set-Content "$dest\CANDIDATE.txt"
 
+
+      - name: Retain unvalidated installer for CI diagnosis
+        if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CAP-UNVALIDATED-unsigned-test-only
+          path: |
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe
+            cap-candidate/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe.sha256
+            cap-candidate/COPYING*
+            cap-candidate/CANDIDATE.txt
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Install candidate in disposable runner
         if: github.event_name == 'push' && github.ref == 'refs/heads/cap/one-way-sync'
         shell: pwsh
         run: |
           $candidate = "${{ github.workspace }}\cap-candidate\Nextcloud-CAP-Edition-35.0.6-cap.1-x64.exe"
-          $install = Join-Path $env:RUNNER_TEMP "CAP-Installed"
-          if (Test-Path $install) { throw "Test installation directory already exists" }
-          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser /D=$install" -Wait -PassThru
+          # NSIS MultiUser may replace /D during initialization. Verify the actual
+          # unique branded destination recorded by the installer in this clean VM.
+          $regKeys = @(
+              "HKCU:\Software\capskov\Nextcloud CAP Edition",
+              "HKLM:\Software\capskov\Nextcloud CAP Edition",
+              "HKLM:\Software\WOW6432Node\capskov\Nextcloud CAP Edition"
+          )
+          foreach ($key in $regKeys) {
+              if (Test-Path $key) { throw "Unexpected pre-existing CAP install registry key: $key" }
+          }
+          $p = Start-Process -FilePath $candidate -ArgumentList "/S /CurrentUser" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Candidate installation returned $($p.ExitCode)" }
+          $paths = @(foreach ($key in $regKeys) {
+              if (Test-Path $key) {
+                  $entry = Get-ItemProperty -Path $key -Name Install_Dir
+                  Write-Host "CAP install key: $key -> $($entry.Install_Dir)"
+                  $entry.Install_Dir
+              }
+          }) | Select-Object -Unique
+          if (@($paths).Count -ne 1) { throw "Expected a unique CAP install destination" }
+          $install = [IO.Path]::GetFullPath(@($paths)[0])
+          if ((Split-Path $install -Leaf) -ne "Nextcloud CAP Edition") { throw "Unexpected CAP install path: $install" }
+          Get-ChildItem -Path $install -Force | Select-Object Name,Mode
+          Get-ChildItem -Path $install -Recurse -File -Filter "nextcloudcap*.exe" | Select-Object FullName,Length
           $exe = Join-Path $install "bin\nextcloudcap.exe"
           $cmd = Join-Path $install "bin\nextcloudcapcmd.exe"
-          if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing" }
+          if (!(Test-Path $exe) -or !(Test-Path $cmd)) { throw "Branded installed executables missing at $install" }
           if (Test-Path (Join-Path $install "bin\nextcloud.exe")) { throw "Official executable present in candidate" }
           (Get-Item $exe).VersionInfo | Format-List ProductName,ProductVersion,FileVersion
           # Do not let the Craft build tree mask missing runtime DLLs in the installer.
