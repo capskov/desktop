@@ -14,6 +14,7 @@
 
 #include <QLoggingCategory>
 #include <QFileInfo>
+#include <QDir>
 
 namespace OCC {
 
@@ -68,16 +69,27 @@ void PropagateRemoteDelete::createDeleteJob(const QString &filename)
     auto headers = QMap<QByteArray, QByteArray>{};
     if (propagator()->syncOptions()._experimentalUploadOnly) {
         const QFileInfo local(propagator()->fullLocalPath(_item->_file));
+        const QFileInfo parent(local.dir().absolutePath());
+        const bool regular = _item->_type == ItemTypeFile;
+        const bool directory = _item->_type == ItemTypeDirectory;
         if (!propagator()->syncOptions()._experimentalUploadMirror
-            || _item->_type != ItemTypeFile || _item->isEncrypted()
+            || (!regular && !directory) || _item->isEncrypted()
+            || _item->_file.isEmpty() || QDir::isAbsolutePath(_item->_file)
+            || _item->_file.split(QLatin1Char('/')).contains(QStringLiteral(".."))
+            || !parent.isDir() || !parent.isReadable() || parent.isSymLink()
             || local.exists() || local.isSymLink()
-            || _item->_etag.isEmpty() || _item->_etag == "empty_etag"
+            || (regular && (_item->_etag.isEmpty() || _item->_etag == "empty_etag"))
             || _item->_fileId.isEmpty()
             || _item->_wantsSpecificActions == SyncFileItem::SynchronizationOptions::WantsPermanentDeletion) {
             done(SyncFileItem::NormalError, tr("Mirror deletion preconditions not satisfied."), ErrorCategory::GenericError);
             return;
         }
-        headers[QByteArrayLiteral("If-Match")] = '"' + _item->_etag + '"';
+        // Nextcloud rejected collection DELETE even with its freshly read
+        // matching ETag. For a strict mirror, the local parent listing and
+        // recheck prove absence; use ordinary recursive server trash.
+        if (regular) {
+            headers[QByteArrayLiteral("If-Match")] = '"' + _item->_etag + '"';
+        }
     }
     if (_item->_locked == SyncFileItem::LockStatus::LockedItem) {
         headers[QByteArrayLiteral("If")] = (QLatin1String("<") + propagator()->account()->davUrl().toString() + _item->_file + "> (<opaquelocktoken:" + _item->_lockToken.toUtf8() + ">)").toUtf8();

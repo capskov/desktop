@@ -284,6 +284,61 @@ private Q_SLOTS:
         QVERIFY(fakeFolder.currentRemoteState().find("A/local-new"));
     }
 
+    void testExperimentalMirrorDirectoryRemoval()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.remoteModifier().mkdir("A/remote-only");
+        fakeFolder.remoteModifier().insert("A/remote-only/new");
+        fakeFolder.localModifier().remove("B");
+        const auto localBefore = fakeFolder.currentLocalState();
+        QVERIFY(fakeFolder.syncOnce());
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(!remote.find("A/remote-only"));
+        QVERIFY(!remote.find("B"));
+        QVERIFY(remote.find("A/a1"));
+    }
+
+    void testExperimentalBackupRemoteFolderRestored()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.remoteModifier().remove("B");
+        fakeFolder.remoteModifier().mkdir("A/remote-only");
+        fakeFolder.remoteModifier().insert("A/remote-only/new");
+        const auto localBefore = fakeFolder.currentLocalState();
+        QVERIFY(fakeFolder.syncOnce());
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(remote.find("B/b1"));
+        QVERIFY(remote.find("B/b2"));
+        QVERIFY(remote.find("A/remote-only/new"));
+    }
+
+    void testExperimentalMirrorDirectoryRename()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._experimentalUploadOnly = true;
+        options._experimentalUploadMirror = true;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().rename("B", "Y");
+        const auto localBefore = fakeFolder.currentLocalState();
+        fakeFolder.syncOnce();
+        fakeFolder.syncOnce();
+        QCOMPARE(fakeFolder.currentLocalState(), localBefore);
+        auto remote = fakeFolder.currentRemoteState();
+        QVERIFY(!remote.find("B"));
+        QVERIFY(remote.find("Y/b1"));
+        QVERIFY(remote.find("Y/b2"));
+    }
+
     void testExperimentalMirrorFileRename()
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};

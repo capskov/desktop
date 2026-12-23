@@ -616,16 +616,17 @@ void ProcessDirectoryJob::processFile(PathTuple path,
 
     // A complete local listing, never a missing or unreadable listing, is
     // the source of truth. Backup ignores remote-only entries; strict mirror
-    // submits remote-only regular files for conditional removal.
+    // submits remote-only entries for normal remote removal.
     if (_discoveryData->_syncOptions._experimentalUploadOnly
         && !localEntry.isValid() && _queryLocal != ParentNotChanged
         && localEntry.type != ItemTypeSkipError) {
-        const bool remoteFile = serverEntry.isValid()
-            ? !serverEntry.isDirectory && !serverEntry.isE2eEncrypted()
+        const bool remoteEntry = serverEntry.isValid()
+            ? !serverEntry.isE2eEncrypted()
             : _queryServer == ParentNotChanged && dbEntry.isValid()
-                && dbEntry._type == ItemTypeFile && !dbEntry.isE2eEncrypted();
+                && (dbEntry._type == ItemTypeFile || dbEntry._type == ItemTypeDirectory)
+                && !dbEntry.isE2eEncrypted();
         if (!_discoveryData->_syncOptions._experimentalUploadMirror
-            || _queryLocal != NormalQuery || !remoteFile) {
+            || _queryLocal != NormalQuery || !remoteEntry) {
             return;
         }
     }
@@ -901,8 +902,8 @@ void ProcessDirectoryJob::processFileAnalyzeRemoteInfo(const SyncFileItemPtr &it
         _discoveryData->_filesUnscheduleSync.append(path._original);
     }
 
-    if (_discoveryData->_syncOptions._experimentalUploadOnly && !serverEntry.isDirectory
-        && (!localEntry.isValid() || localEntry.type == ItemTypeFile)) {
+    if (_discoveryData->_syncOptions._experimentalUploadOnly
+        && (!localEntry.isValid() || (!serverEntry.isDirectory && localEntry.type == ItemTypeFile))) {
         processFileAnalyzeLocalInfo(item, path, localEntry, serverEntry, dbEntry, _queryServer);
         return;
     }
@@ -1419,6 +1420,41 @@ void ProcessDirectoryJob::processFileAnalyzeLocalInfo(
         item->_errorString = tr("Could not read local file. It will be checked again on a later sync.");
         Q_EMIT _discoveryData->itemDiscovered(item);
         return;
+    }
+
+    // A missing remote folder is recreated from the PC in either mode.
+    // A missing local folder is removed as one normal server trash operation
+    // in strict mirror only; backup has already skipped this entry.
+    if (_discoveryData->_syncOptions._experimentalUploadOnly
+        && _queryLocal == NormalQuery && !item->isEncrypted()) {
+        if (!localEntry.isValid() && !noServerEntry
+            && (serverEntry.isValid() ? serverEntry.isDirectory : dbEntry.isDirectory())) {
+            if (!_discoveryData->_syncOptions._experimentalUploadMirror) {
+                return;
+            }
+            item->_type = ItemTypeDirectory;
+            item->_instruction = CSYNC_INSTRUCTION_REMOVE;
+            item->_direction = SyncFileItem::Up;
+            // The parent local listing proved this entire directory absent.
+            // Do not manufacture individual child deletions or descend into
+            // a nonexistent local directory.
+            processFileFinalize(item, path, false, ParentDontExist, recurseQueryServer);
+            return;
+        }
+        if (localEntry.isDirectory && noServerEntry && dbEntry.isValid()
+            && dbEntry.isDirectory()) {
+            item->_type = ItemTypeDirectory;
+            item->_direction = SyncFileItem::Up;
+            item->_instruction = CSYNC_INSTRUCTION_NEW;
+            item->_modtime = localEntry.modtime;
+            item->_inode = localEntry.inode;
+            item->_size = 0;
+            item->_etag.clear();
+            item->_fileId.clear();
+            _childModified = true;
+            finalize();
+            return;
+        }
     }
 
     if (_discoveryData->_syncOptions._experimentalUploadOnly

@@ -352,9 +352,9 @@ void OCC::SyncEngine::slotItemDiscovered(const OCC::SyncFileItemPtr &item)
         }
         const bool remove = _syncOptions._experimentalUploadMirror
             && instruction == CSYNC_INSTRUCTION_REMOVE && item->_direction == SyncFileItem::Up
-            && item->_type == ItemTypeFile && !item->isEncrypted()
-            && !item->_etag.isEmpty() && item->_etag != "empty_etag"
-            && item->_renameTarget.isEmpty() && !item->_fileId.isEmpty();
+            && (item->_type == ItemTypeDirectory || (item->_type == ItemTypeFile
+                && !item->_etag.isEmpty() && item->_etag != "empty_etag"))
+            && !item->isEncrypted() && item->_renameTarget.isEmpty() && !item->_fileId.isEmpty();
         const bool move = _syncOptions._experimentalUploadMirror
             && instruction == CSYNC_INSTRUCTION_RENAME && item->_direction == SyncFileItem::Up
             && item->_type == ItemTypeFile && !item->isEncrypted()
@@ -1142,8 +1142,10 @@ void SyncEngine::finishSync()
                 continue;
             }
             const bool remove = _syncOptions._experimentalUploadMirror
-                && instruction == CSYNC_INSTRUCTION_REMOVE && item->_type == ItemTypeFile
-                && !item->_etag.isEmpty() && item->_etag != "empty_etag" && !item->_fileId.isEmpty();
+                && instruction == CSYNC_INSTRUCTION_REMOVE
+                && (item->_type == ItemTypeDirectory || (item->_type == ItemTypeFile
+                    && !item->_etag.isEmpty() && item->_etag != "empty_etag"))
+                && !item->_fileId.isEmpty();
             const bool move = _syncOptions._experimentalUploadMirror
                 && instruction == CSYNC_INSTRUCTION_RENAME && item->_type == ItemTypeFile
                 && !item->_etag.isEmpty() && item->_etag != "empty_etag" && !item->_fileId.isEmpty()
@@ -1251,6 +1253,9 @@ bool SyncEngine::handleMassDeletion()
     for (const auto &oneItem : std::as_const(_syncItems)) {
         if (oneItem->_instruction == CSYNC_INSTRUCTION_REMOVE) {
             if (oneItem->isDirectory()) {
+                if (_syncOptions._experimentalUploadMirror) {
+                    ++deletionCounter;
+                }
                 const auto result = _journal->listFilesInPath(oneItem->_file.toUtf8(), [&deletionCounter] (const auto &oneRecord) {
                     if (oneRecord.isFile()) {
                         ++deletionCounter;

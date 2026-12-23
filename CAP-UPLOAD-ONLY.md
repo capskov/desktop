@@ -136,3 +136,7 @@ directory deletion and type changes still need verification. Real Versions
 and directory conditional preconditions are now part of disposable CI.
 
 Real server CI run 51312764781 observed a same-timestamp overwrite returning the same ETag. Tests now separate writes by over two seconds to exercise distinct modification ticks. Conditional requests are useful for normal retries, not a proof of collision-free concurrent content identity.
+
+## Directory operations experiment
+
+Real Nextcloud 35.0.4 confirmed that a regular WebDAV overwrite preserves the previous server content through native Versions. Its matching collection ETag DELETE returned 412 as well as stale DELETE, so strict mirror uses ordinary server-trash collection DELETE when a complete local parent listing confirms absence and the parent is readable immediately before dispatch. This matches the user's explicitly authoritative-PC model. Backup never deletes remote-only directories. Local directory recreation after remote removal and rename are covered by new fake-server tests. Type conflicts, existing-mode transitions, first activation approval, Windows install/tests remain open.
