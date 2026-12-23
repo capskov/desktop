@@ -153,3 +153,12 @@ Virtual files, selective sync and shared local roots are not eligible.
 The previous journal is retired, not interpreted by the new mode.
 This transition is not yet verified on Windows. Same-name file/directory
 type conflicts remain an open implementation and testing item.
+
+
+The tenth Linux CI (51327858843) compiled, with 105/106 suites
+passing and the real DAV job passing. The new paused transition test
+exposed a dangling AccountState pointer after destroying its sole
+owning Folder. The fix holds a shared AccountState reference across
+replacement. A preliminary Windows build/test run is also being
+requested using the upstream Craft workflow, restricted to a change
+of that workflow on the CAP branch; no package or release is published.

@@ -1648,7 +1648,9 @@ bool FolderMan::changeSyncDirection(Folder *folder, FolderDefinition::SyncDirect
     }
 
     const auto oldJournal = definition.absoluteJournalPath();
-    auto account = folder->accountState();
+    // Hold a shared reference across destruction of the old Folder: it may
+    // be the last owner of the AccountState.
+    const AccountStatePtr account(folder->accountState());
     definition.syncDirection = direction;
     definition.journalPath = definition.defaultJournalPath(account->account());
     definition.paused = true;
@@ -1677,7 +1679,7 @@ bool FolderMan::changeSyncDirection(Folder *folder, FolderDefinition::SyncDirect
     _disabledFolders.remove(folder);
     unloadFolder(folder);
     delete folder;
-    auto replacement = addFolderInternal(definition, account, std::move(vfs));
+    auto replacement = addFolderInternal(definition, account.data(), std::move(vfs));
 #ifdef Q_OS_MACOS
     replacement->setSecurityScopedAccess(std::move(access));
 #endif

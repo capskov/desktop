@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 name: Windows Build and Test
 on:
+  push:
+    branches: [cap/one-way-sync]
+    paths:
+      - '.github/workflows/windows-build-and-test.yml'
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
@@ -11,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'push' || (github.event.action != 'closed' && !github.event.pull_request.draft) }}
     name: Windows Build and Test
     runs-on: windows-2022
     env:
@@ -129,6 +133,8 @@ jobs:
           craft --src-dir ${{ github.workspace }} nextcloud-client
           
       - name: Run tests
+        env:
+          CAP_EXPERIMENTAL_SYNC_MODES: 1
         shell: pwsh
         run: |
           function runTests() {
@@ -139,6 +145,7 @@ jobs:
               $binFolder = "$buildFolder\bin"
 
               & ctest --output-on-failure --timeout 300
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           
           runTests
