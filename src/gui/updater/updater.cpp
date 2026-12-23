@@ -46,6 +46,11 @@ bool Updater::updateCheckAllowed(bool userInitiated, bool skipUpdateCheck, bool 
 
 QUrl Updater::updateUrl()
 {
+#if CAP_GITHUB_UPDATES
+    // A CAP build has exactly one update channel. No official fallback, no
+    // environment override and no OS/version telemetry query parameters.
+    return QUrl(QStringLiteral("https://github.com/capskov/desktop/releases/latest/download/cap-update.xml"));
+#else
     QUrl updateBaseUrl;
 #if NEXTCLOUD_DEV
     updateBaseUrl = QUrl(QString::fromLocal8Bit(qgetenv("OCC_UPDATE_URL")));
@@ -74,6 +79,7 @@ QUrl Updater::updateUrl()
     updateBaseUrl.setQuery(urlQuery);
 
     return updateBaseUrl;
+#endif
 }
 
 QUrlQuery Updater::getQueryParams()
@@ -135,7 +141,11 @@ Updater *Updater::create()
         return nullptr;
     }
 
-#if defined(Q_OS_MACOS) && defined(HAVE_SPARKLE) && defined(BUILD_OWNCLOUD_OSX_BUNDLE)
+#if CAP_GITHUB_UPDATES
+    // First release is notification-only. Never execute an official cached
+    // installer or an unsigned custom downloaded executable.
+    return new PassiveUpdateNotifier(url);
+#elif defined(Q_OS_MACOS) && defined(HAVE_SPARKLE) && defined(BUILD_OWNCLOUD_OSX_BUNDLE)
     if (SparkleUpdater::autoUpdaterAllowed()) {
         return new SparkleUpdater(url);
     }

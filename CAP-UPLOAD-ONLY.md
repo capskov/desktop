@@ -79,3 +79,28 @@ Phase 1 implementation is still CLI-only backup and not compile-tested at the
 time this scope is recorded. Phase 2 adds mirror, persisted per-folder mode,
 desktop menu and safe baseline transitions; integration and Windows validation
 are mandatory before a release.
+
+
+## Fork release and update source (confirmed)
+
+- Use a clearly identified community fork, Nextcloud CAP Edition (unofficial).
+  Keep upstream version plus `-cap.N`, e.g. `35.0.6-cap.1`; internal numeric
+  update version `35.0.6.1` with matching build value and monotonic CAP counter.
+- Release from the user's `capskov/desktop` GitHub repository only after
+  successful compilation, regression tests, isolated Windows tests and packaged
+  artifact verification. No upstream release or PR without separate approval.
+- CAP builds must consult only
+  https://github.com/capskov/desktop/releases/latest/download/cap-update.xml
+  and link notices to https://github.com/capskov/desktop/releases .
+  No official endpoint or fallback. `admin/cap/make_update_manifest.py`
+  generates the XML asset for each verified stable release. Do not publish
+  this manifest until the corresponding installers are ready and checked.
+- Notification-only is the initial secure strategy: open the fork release page.
+  Do not run an official cached update or automatically execute unsigned fork
+  installers. Future auto-install would require a trusted signature/digest
+  verification independent of the download redirect.
+- Add repository description, README documentation and topic tags for
+  one-way sync / upload-only / mirror / backup so users can discover the fork.
+  Keep attribution and open-source license intact. Do not present it as official.
+- Test update URL, older/equal/new version, unavailable/malformed feed, no
+  fallback, cached installer refusal, manual/automatic checks, and UI notification.

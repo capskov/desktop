@@ -14,6 +14,7 @@
 #include "updater/updater.h"
 #include "updater/ocupdater.h"
 #include "configfile.h"
+#include "config.h"
 #include "logger.h"
 #include "filesystem.h"
 
@@ -37,6 +38,17 @@ private Q_SLOTS:
         OCC::Logger::instance()->setLogDebug(true);
 
         QStandardPaths::setTestModeEnabled(true);
+    }
+
+    void testCapForkUpdateEndpoint()
+    {
+#if CAP_GITHUB_UPDATES
+        const auto expected = QUrl(QStringLiteral("https://github.com/capskov/desktop/releases/latest/download/cap-update.xml"));
+        QCOMPARE(Updater::updateUrl(), expected);
+        QVERIFY(Updater::updateUrl().query().isEmpty());
+#else
+        QSKIP("CAP update channel is not enabled");
+#endif
     }
 
     void testVersionToInt()

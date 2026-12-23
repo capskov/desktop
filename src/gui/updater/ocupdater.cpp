@@ -6,6 +6,7 @@
 
 #include "theme.h"
 #include "configfile.h"
+#include "config.h"
 #include "common/utility.h"
 #include "accessmanager.h"
 
@@ -90,6 +91,11 @@ void OCUpdater::setUpdateUrl(const QUrl &url)
 
 bool OCUpdater::performUpdate()
 {
+#if CAP_GITHUB_UPDATES
+    if (qobject_cast<PassiveUpdateNotifier *>(this)) {
+        return false;
+    }
+#endif
     ConfigFile cfg;
     QSettings settings(cfg.configFile(), QSettings::IniFormat);
     QString updateFile = settings.value(updateAvailableC).toString();
@@ -200,6 +206,11 @@ void OCUpdater::setDownloadState(DownloadState state)
 
 void OCUpdater::slotStartInstaller()
 {
+#if CAP_GITHUB_UPDATES
+    if (qobject_cast<PassiveUpdateNotifier *>(this)) {
+        return;
+    }
+#endif
     ConfigFile cfg;
     QSettings settings(cfg.configFile(), QSettings::IniFormat);
     QString updateFile = settings.value(updateAvailableC).toString();
@@ -274,6 +285,18 @@ void OCUpdater::slotVersionInfoArrived()
 
     bool ok = false;
     _updateInfo = UpdateInfo::parseString(xml, &ok);
+#if CAP_GITHUB_UPDATES
+    if (ok && qobject_cast<PassiveUpdateNotifier *>(this)) {
+        // The notice must only lead to this fork's Releases page. A manifest
+        // never authorizes automatic installer execution.
+        _updateInfo.setWeb(QStringLiteral("https://github.com/capskov/desktop/releases"));
+        _updateInfo.setDownloadUrl(QString());
+        if (!_updateInfo.version().isEmpty()) {
+            static const QRegularExpression versionPattern(QStringLiteral("^[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,5}$"));
+            ok = versionPattern.match(_updateInfo.version()).hasMatch();
+        }
+    }
+#endif
     if (ok) {
         versionInfoArrived(_updateInfo);
     } else {
