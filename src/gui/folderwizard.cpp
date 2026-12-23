@@ -24,6 +24,7 @@
 #endif
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
@@ -614,11 +615,24 @@ FolderWizardSelectiveSync::FolderWizardSelectiveSync(const AccountPtr &account)
     _selectiveSync = new SelectiveSyncWidget(account, this);
     layout->addWidget(_selectiveSync);
 
+    if (qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") == 1) {
+        layout->addWidget(new QLabel(tr("Sync direction (disposable test folders only)"), this));
+        _syncDirection = new QComboBox(this);
+        _syncDirection->addItem(tr("Bidirectional (default)"), 0);
+        _syncDirection->addItem(tr("Upload backup: preserve deleted remote files (experimental)"), 1);
+        _syncDirection->addItem(tr("Upload mirror: guarded file removals (experimental)"), 2);
+        layout->addWidget(_syncDirection);
+        connect(_syncDirection, &QComboBox::currentIndexChanged, this, [this] {
+            const bool oneWay = _syncDirection->currentData().toInt() != 0;
+            _selectiveSync->setEnabled(!oneWay && !(_virtualFilesCheckBox && _virtualFilesCheckBox->isChecked()));
+        });
+    }
+
     if (!Theme::instance()->disableVirtualFilesSyncFolder() && Theme::instance()->showVirtualFilesOption() && bestAvailableVfsMode() != Vfs::Off) {
         _virtualFilesCheckBox = new QCheckBox(tr("Use virtual files instead of downloading content immediately %1").arg(bestAvailableVfsMode() == Vfs::WindowsCfApi ? QString() : tr("(experimental)")));
         connect(_virtualFilesCheckBox, &QCheckBox::clicked, this, &FolderWizardSelectiveSync::virtualFilesCheckboxClicked);
         connect(_virtualFilesCheckBox, &QCheckBox::checkStateChanged, this, [this](int state) {
-            _selectiveSync->setEnabled(state == Qt::Unchecked);
+            _selectiveSync->setEnabled(state == Qt::Unchecked && (!_syncDirection || _syncDirection->currentData().toInt() == 0));
         });
         _virtualFilesCheckBox->setChecked(bestAvailableVfsMode() == Vfs::WindowsCfApi);
         layout->addWidget(_virtualFilesCheckBox);
@@ -682,6 +696,11 @@ bool FolderWizardSelectiveSync::validatePage()
 {
     const auto mode = bestAvailableVfsMode();
     const bool useVirtualFiles = (mode == Vfs::WindowsCfApi) && (_virtualFilesCheckBox && _virtualFilesCheckBox->isChecked());
+    const int direction = _syncDirection ? _syncDirection->currentData().toInt() : 0;
+    if (direction != 0 && (_virtualFilesCheckBox && _virtualFilesCheckBox->isChecked())) {
+        QMessageBox::warning(this, tr("One-way sync"), tr("Disable virtual files before selecting one-way sync."));
+        return false;
+    }
     if (useVirtualFiles) {
         const auto availability = Vfs::checkAvailability(wizard()->field(QStringLiteral("sourceFolder")).toString(), mode);
         if (!availability) {
@@ -694,7 +713,8 @@ bool FolderWizardSelectiveSync::validatePage()
             return false;
         }
     }
-    wizard()->setProperty("selectiveSyncBlackList", useVirtualFiles ? QVariant() : QVariant(_selectiveSync->createBlackList()));
+    wizard()->setProperty("capSyncDirection", direction);
+    wizard()->setProperty("selectiveSyncBlackList", (useVirtualFiles || direction != 0) ? QVariant() : QVariant(_selectiveSync->createBlackList()));
     wizard()->setProperty("useVirtualFiles", QVariant(useVirtualFiles));
     return true;
 }

@@ -108,3 +108,7 @@ are mandatory before a release.
 ## Guarded mirror file-removal experiment
 
 A separate CLI switch and journal are being tested. Only a previously observed regular file with an unchanged ETag and file ID, actually missing from the local listing, may be removed, using If-Match and ordinary trash. Never use on production. Directory removal, rename ordering, mixed upload/delete sequencing, real-server precondition tests, and GUI mode transitions are still open. Mixed changes are temporarily rejected rather than risking an early deletion.
+
+## GUI experiment (not deployment-ready)
+
+Set CAP_EXPERIMENTAL_SYNC_MODES=1 only for a disposable development client. A new classic folder connection can select a per-folder mode. The persisted version 14, independent GUI journal and refusal to reuse pre-existing journals prevent an older client from interpreting the same state as bidirectional. One-way configurations disallow VFS and selective sync. Existing-folder mode transition and complete directory/move support are not yet implemented. Do not use production data.

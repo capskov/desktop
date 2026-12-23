@@ -48,6 +48,9 @@ class MacSandboxPersistentAccess;
 class FolderDefinition
 {
 public:
+    enum class SyncDirection { Bidirectional = 0, UploadBackup = 1, UploadMirror = 2 };
+    SyncDirection syncDirection = SyncDirection::Bidirectional;
+    [[nodiscard]] bool isUploadOnly() const { return syncDirection != SyncDirection::Bidirectional; }
     /// The name of the folder in the ui and internally
     QString alias;
     /// path on local machine (always trailing /)
@@ -89,7 +92,8 @@ public:
      * Version 5: available in oC client 4.0.0 and 4.2.0
      * Version 13: available in oC client 5.2.0 and 5.3.1
      */
-    static int maxSettingsVersion() { return 13; }
+    // Version 14: CAP-only upload modes; older clients must not open these journals.
+    static int maxSettingsVersion() { return 14; }
 
     /// Ensure / as separator and trailing /.
     static QString prepareLocalPath(const QString &path);
@@ -353,6 +357,8 @@ public:
      * users to make existing files virtual.
      */
     [[nodiscard]] bool virtualFilesEnabled() const;
+    [[nodiscard]] FolderDefinition::SyncDirection syncDirection() const { return _definition.syncDirection; }
+    [[nodiscard]] bool isUploadOnly() const { return _definition.isUploadOnly(); }
     void setVirtualFilesEnabled(bool enabled);
 
     void setRootPinState(PinState state);

@@ -20,6 +20,7 @@
 #include "ui_folderwizardtargetpage.h"
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 
 namespace OCC {
@@ -162,6 +163,7 @@ private Q_SLOTS:
 
 private:
     SelectiveSyncWidget *_selectiveSync;
+    QComboBox *_syncDirection = nullptr;
     QCheckBox *_virtualFilesCheckBox = nullptr;
     QLabel *_virtualFilesManagedLabel = nullptr;
 };

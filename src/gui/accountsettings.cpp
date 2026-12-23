@@ -783,6 +783,12 @@ void AccountSettings::slotCustomContextMenuRequested(const QPoint &pos)
 
     menu->setAttribute(Qt::WA_DeleteOnClose);
 
+    if (folder->isUploadOnly()) {
+        const auto label = folder->syncDirection() == FolderDefinition::SyncDirection::UploadMirror
+            ? tr("Mode: upload mirror (experimental)") : tr("Mode: upload backup (experimental)");
+        menu->addAction(label)->setEnabled(false);
+        menu->addSeparator();
+    }
     auto ac = menu->addAction(tr("Open folder"));
     connect(ac, &QAction::triggered, this, &AccountSettings::slotOpenCurrentFolder);
 
@@ -833,6 +839,7 @@ void AccountSettings::slotCustomContextMenuRequested(const QPoint &pos)
     if (const auto mode = bestAvailableVfsMode();
         !Theme::instance()->disableVirtualFilesSyncFolder() &&
         Theme::instance()->showVirtualFilesOption() &&
+        !folder->isUploadOnly() &&
         !folder->virtualFilesEnabled() &&
         mode != Vfs::Off &&
         Vfs::checkAvailability(folder->path(), mode)) {
@@ -930,6 +937,10 @@ void AccountSettings::slotFolderWizardAccepted()
     definition.targetPath = FolderDefinition::prepareTargetPath(
         folderWizard->property("targetPath").toString());
     definition.securityScopedBookmarkData = folderWizard->securityScopedBookmarkData();
+    const auto direction = folderWizard->property("capSyncDirection").toInt();
+    if (direction >= 0 && direction <= 2) {
+        definition.syncDirection = static_cast<FolderDefinition::SyncDirection>(direction);
+    }
 
     if (folderWizard->property("useVirtualFiles").toBool()) {
         definition.virtualFilesMode = bestAvailableVfsMode();

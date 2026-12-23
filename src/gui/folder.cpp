@@ -362,6 +362,9 @@ bool Folder::syncPaused() const
 
 bool Folder::canSync() const
 {
+    if (_definition.isUploadOnly() && qEnvironmentVariableIntValue("CAP_EXPERIMENTAL_SYNC_MODES") != 1) {
+        return false;
+    }
 #ifdef Q_OS_MACOS
     if (_needsSandboxBookmark) {
         return false;
@@ -907,6 +910,10 @@ void Folder::implicitlyHydrateFile(const QString &relativepath)
 
 void Folder::setVirtualFilesEnabled(bool enabled)
 {
+    if (enabled && _definition.isUploadOnly()) {
+        qCWarning(lcFolder) << "Virtual files are not supported for one-way sync";
+        return;
+    }
     auto newMode = _definition.virtualFilesMode;
     if (!enabled) {
         newMode = Vfs::Off;
@@ -963,7 +970,7 @@ void Folder::processSwitchedToVirtualFiles()
 
 bool Folder::supportsSelectiveSync() const
 {
-    return !virtualFilesEnabled() && !isVfsOnOffSwitchPending();
+    return !_definition.isUploadOnly() && !virtualFilesEnabled() && !isVfsOnOffSwitchPending();
 }
 
 void Folder::saveToSettings() const
@@ -980,7 +987,10 @@ void Folder::saveToSettings() const
         return other != this && other->cleanPath() == this->cleanPath();
     });
 
-    if (virtualFilesEnabled() || _saveInFoldersWithPlaceholders) {
+    if (_definition.isUploadOnly()) {
+        // Never persist an experimental one-way connection as a legacy folder.
+        settingsGroup = QStringLiteral("Multifolders");
+    } else if (virtualFilesEnabled() || _saveInFoldersWithPlaceholders) {
         // If virtual files are enabled or even were enabled at some point,
         // save the folder to a group that will not be read by older (<2.5.0) clients.
         // The name is from when virtual files were called placeholders.
@@ -1229,7 +1239,12 @@ void Folder::startSync(const QStringList &pathList)
         fullLocalDiscoveryInterval.count() >= 0 // negative means we don't require periodic full runs
         && _timeSinceLastFullLocalDiscovery.hasExpired(fullLocalDiscoveryInterval.count());
 
-    if (singleItemDiscoveryOptions.isValid() && singleItemDiscoveryOptions.discoveryPath != QStringLiteral("/")) {
+    if (_definition.isUploadOnly()) {
+        // Always observe actual local entries for the experimental deletion policy.
+        _engine->setSingleItemDiscoveryOptions({});
+        _engine->setLocalDiscoveryOptions(LocalDiscoveryStyle::FilesystemOnly);
+        _localDiscoveryTracker->startSyncFullDiscovery();
+    } else if (singleItemDiscoveryOptions.isValid() && singleItemDiscoveryOptions.discoveryPath != QStringLiteral("/")) {
         qCInfo(lcFolder) << "Going to sync just one file";
         _engine->setLocalDiscoveryOptions(LocalDiscoveryStyle::DatabaseAndFilesystem, {singleItemDiscoveryOptions.discoveryPath});
         _localDiscoveryTracker->startSyncPartialDiscovery();
@@ -1281,6 +1296,8 @@ SyncOptions Folder::initializeSyncOptions() const
     opt._newBigFolderSizeLimit = newFolderLimit.first ? newFolderLimit.second * 1000LL * 1000LL : -1; // convert from MB to B
     opt._confirmExternalStorage = cfgFile.confirmExternalStorage();
     opt._moveFilesToTrash = cfgFile.moveToTrash();
+    opt._experimentalUploadOnly = _definition.isUploadOnly();
+    opt._experimentalUploadMirror = _definition.syncDirection == FolderDefinition::SyncDirection::UploadMirror;
     opt._vfs = _vfs;
 
     const auto capsMaxConcurrentChunkUploads = account->capabilities().maxConcurrentChunkUploads();
@@ -1932,9 +1949,14 @@ void FolderDefinition::save(QSettings &settings, const FolderDefinition &folder)
     settings.setValue(QStringLiteral("virtualFilesMode"), Vfs::modeToString(folder.virtualFilesMode));
 
     // Ensure new vfs modes won't be attempted by older clients
-    if (folder.virtualFilesMode == Vfs::WindowsCfApi) {
+    if (folder.isUploadOnly()) {
+        settings.setValue(QStringLiteral("capSyncDirection"), static_cast<int>(folder.syncDirection));
+        settings.setValue(QLatin1String(versionC), 14);
+    } else if (folder.virtualFilesMode == Vfs::WindowsCfApi) {
+        settings.remove(QStringLiteral("capSyncDirection"));
         settings.setValue(QLatin1String(versionC), 3);
     } else {
+        settings.remove(QStringLiteral("capSyncDirection"));
         settings.setValue(QLatin1String(versionC), 2);
     }
 
@@ -1956,6 +1978,18 @@ void FolderDefinition::save(QSettings &settings, const FolderDefinition &folder)
 bool FolderDefinition::load(QSettings &settings, const QString &alias,
     FolderDefinition *folder)
 {
+    const auto settingsVersion = settings.value(QLatin1String(versionC), 1).toInt();
+    if (settingsVersion > maxSettingsVersion()) {
+        return false;
+    }
+    bool modeOk = false;
+    const auto rawMode = settings.value(QStringLiteral("capSyncDirection"), 0).toInt(&modeOk);
+    if (!modeOk || rawMode < 0 || rawMode > 2
+        || (settingsVersion == 14 && rawMode == 0)
+        || (settingsVersion < 14 && rawMode != 0)) {
+        return false;
+    }
+    folder->syncDirection = static_cast<SyncDirection>(rawMode);
     folder->alias = FolderMan::unescapeAlias(alias);
     folder->localPath = settings.value(QLatin1String("localPath")).toString();
     folder->journalPath = settings.value(QLatin1String("journalPath")).toString();
@@ -1970,6 +2004,9 @@ bool FolderDefinition::load(QSettings &settings, const QString &alias,
         if (auto mode = Vfs::modeFromString(vfsModeString)) {
             folder->virtualFilesMode = *mode;
         } else {
+            if (folder->isUploadOnly()) {
+                return false;
+            }
             qCWarning(lcFolder) << "Unknown virtualFilesMode:" << vfsModeString << "assuming 'off'";
         }
     } else {
@@ -1977,6 +2014,10 @@ bool FolderDefinition::load(QSettings &settings, const QString &alias,
             folder->virtualFilesMode = Vfs::WithSuffix;
             folder->upgradeVfsMode = true; // maybe winvfs is available?
         }
+    }
+
+    if (folder->isUploadOnly() && folder->virtualFilesMode != Vfs::Off) {
+        return false;
     }
 
     // macOS sandbox: load security-scoped bookmark data
@@ -2030,7 +2071,13 @@ QString FolderDefinition::absoluteJournalPath() const
 
 QString FolderDefinition::defaultJournalPath(AccountPtr account)
 {
-    return SyncJournalDb::makeDbName(localPath, account->url(), targetPath, account->credentials()->user());
+    auto user = account->credentials()->user();
+    if (syncDirection == SyncDirection::UploadBackup) {
+        user += QStringLiteral(":cap-gui-upload-backup");
+    } else if (syncDirection == SyncDirection::UploadMirror) {
+        user += QStringLiteral(":cap-gui-upload-mirror");
+    }
+    return SyncJournalDb::makeDbName(localPath, account->url(), targetPath, user);
 }
 
 } // namespace OCC

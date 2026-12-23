@@ -299,6 +299,14 @@ void FolderMan::setupFoldersHelper(QSettings &settings, AccountStatePtr account,
 #endif
 
             auto defaultJournalPath = folderDefinition.defaultJournalPath(account->account());
+            if (folderDefinition.isUploadOnly()) {
+                if (folderDefinition.journalPath != defaultJournalPath) {
+                    qCWarning(lcFolderMan) << "Refusing to reuse non-matching one-way sync journal" << folderAlias;
+                    _additionalBlockedFolderAliases.insert(folderAlias);
+                    settings.endGroup();
+                    continue;
+                }
+            }
 
             // Migration: Old settings don't have journalPath
             if (folderDefinition.journalPath.isEmpty()) {
@@ -363,11 +371,11 @@ void FolderMan::setupFoldersHelper(QSettings &settings, AccountStatePtr account,
             }
 
             // Migration: If an old db is found, move it to the new name.
-            if (backwardsCompatible) {
+            if (backwardsCompatible && !folderDefinition.isUploadOnly()) {
                 SyncJournalDb::maybeMigrateDb(folderDefinition.localPath, folderDefinition.absoluteJournalPath());
             }
 
-            const auto switchToVfs = isSwitchToVfsNeeded(folderDefinition);
+            const auto switchToVfs = !folderDefinition.isUploadOnly() && isSwitchToVfsNeeded(folderDefinition);
             if (switchToVfs) {
                 folderDefinition.virtualFilesMode = bestAvailableVfsMode();
             }
@@ -1446,7 +1454,14 @@ Folder *FolderMan::addFolder(AccountState *accountState, const FolderDefinition 
     auto securityScopedAccess = Utility::MacSandboxPersistentAccess::createValidFromBookmarkData(definition.securityScopedBookmarkData);
 #endif
 
-    if (!ensureJournalGone(definition.absoluteJournalPath())) {
+    if (definition.isUploadOnly()
+        && (definition.virtualFilesMode != Vfs::Off || numberOfSyncJournals(definition.localPath) != 0)) {
+        // Experimental GUI modes require an independent, fresh classic folder.
+        // Never delete or migrate an existing journal just to change its mode.
+        qCWarning(lcFolderMan) << "One-way sync requires a fresh classic connection";
+        return nullptr;
+    }
+    if (!definition.isUploadOnly() && !ensureJournalGone(definition.absoluteJournalPath())) {
         return nullptr;
     }
 

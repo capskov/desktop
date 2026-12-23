@@ -9,6 +9,7 @@
 
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QSettings>
 
 #include "accountstate.h"
 #include "common/vfs.h"
@@ -49,6 +50,33 @@ private Q_SLOTS:
         QVERIFY(!FolderDefinition::localPathsMatch(composedPath, decomposedPath.toLower()));
     }
 #endif
+
+    void test_capSyncDirectionSettings()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QSettings settings(temp.filePath("config.ini"), QSettings::IniFormat);
+        FolderDefinition out;
+        FolderDefinition in;
+        in.localPath = temp.path() + '/';
+        in.targetPath = QStringLiteral("/test");
+        for (const auto direction : {FolderDefinition::SyncDirection::Bidirectional,
+                 FolderDefinition::SyncDirection::UploadBackup, FolderDefinition::SyncDirection::UploadMirror}) {
+            in.syncDirection = direction;
+            FolderDefinition::save(settings, in);
+            QVERIFY(FolderDefinition::load(settings, QStringLiteral("test"), &out));
+            QCOMPARE(static_cast<int>(out.syncDirection), static_cast<int>(direction));
+            QCOMPARE(settings.value("version").toInt(), direction == FolderDefinition::SyncDirection::Bidirectional ? 2 : 14);
+        }
+        settings.setValue("capSyncDirection", 99);
+        QVERIFY(!FolderDefinition::load(settings, QStringLiteral("test"), &out));
+        settings.setValue("capSyncDirection", 1);
+        settings.setValue("version", 2);
+        QVERIFY(!FolderDefinition::load(settings, QStringLiteral("test"), &out));
+        settings.setValue("version", 14);
+        settings.setValue("virtualFilesMode", Vfs::modeToString(Vfs::WindowsCfApi));
+        QVERIFY(!FolderDefinition::load(settings, QStringLiteral("test"), &out));
+    }
 
     void test_sidebarDisplayName()
     {
