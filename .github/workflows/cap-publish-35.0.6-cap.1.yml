@@ -1,0 +1,107 @@
+name: Publish verified CAP Windows release
+on:
+  push:
+    branches: [cap/one-way-sync]
+    paths:
+      - '.github/workflows/cap-publish-35.0.6-cap.1.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: capskov/desktop
+      TAG: 35.0.6-cap.1
+      BUILD_SHA: acc6589f8d0bf0e849f5e6f1c3139b3b9611dadf
+      VERIFY_SHA: 65afe056bfe37bb3aa47aaf963f537cd7f41f250
+      ARTIFACT_ID: '17709025063'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: acc6589f8d0bf0e849f5e6f1c3139b3b9611dadf
+          persist-credentials: false
+      - name: Verify exact artifact and completed gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          [ "$(gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.head_sha')" = "$BUILD_SHA" ]
+          [ "$(gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.id')" = 51431982283 ]
+          for run in 51431982283 51431982277 51442913104 51442913008 51442913084; do
+            [ "$(gh run view "$run" --repo "$GH_REPO" --json conclusion --jq .conclusion)" = success ]
+          done
+          for run in 51442913104 51442913008 51442913084; do
+            [ "$(gh run view "$run" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$VERIFY_SHA" ]
+          done
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace existing assets."
+            exit 1
+          fi
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > candidate.zip
+          echo 'a0300ec330b9eb3a6c59b27e0bd097e4fc76d3e356763e2249bbfdc7c9981e0d  candidate.zip' | sha256sum -c -
+          mkdir release
+          unzip -q candidate.zip -d release
+          cd release
+          sha256sum -c Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256
+          sha256sum Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi
+          python3 ../admin/cap/make_update_manifest.py 35.0.6 1 cap-update.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          r = ET.parse('cap-update.xml').getroot()
+          assert r.findtext('version') == '35.0.6.1'
+          assert r.findtext('web') == 'https://github.com/capskov/desktop/releases'
+          assert not r.findtext('downloadurl')
+          PY
+      - name: Publish tested package and notification manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          # Nextcloud CAP Edition 35.0.6-cap.1
+
+          Unofficial community fork of Nextcloud Desktop 35.0.6, with per-folder synchronization modes for classic/full-file connections.
+
+          - **Bidirectional** (default): original Nextcloud behavior.
+          - **Upload backup:** PC is authoritative, never downloads changes; server-only files are retained.
+          - **Upload mirror:** PC is authoritative, never downloads changes; server-only items within the selected folder are deleted using normal server Trash.
+          - Normal WebDAV server Versions retain overwritten server versions according to the server retention policy.
+          - One-way modes are for classic full-file connections only. Virtual files (on-demand) and selective sync remain available in original bidirectional mode.
+          - No Nextcloud server modification required. Independent CAP Edition install/config/URI and fork-only update notifications (no automatic unsigned install).
+
+          **Warning:** mirror may delete server-only items on its first run. Choose a dedicated, complete local folder; read the confirmation. Back up important data and test in a small separate folder first.
+
+          ## Windows x64 MSI (unsigned)
+          This is a community build without Authenticode signing. Windows may show a warning; verify the SHA-256 checksum before installation. Do not confuse this package with the official signed installer.
+
+          ## Validation
+          - Linux regression suite (106 tests) and real Nextcloud DAV validation passed.
+          - Windows regression suite (104 tests; one unchanged retry of intermittent ShareModelTest), including the folder wizard default-mode test, passed.
+          - Exact MSI package independently passed clean installation, uninstall, Explorer registration, and coexistence with signed official Nextcloud (original executable and COM registration unchanged).
+          - Exact MSI installed client passed both one-way modes on genuine isolated Nextcloud 35.0.4: initial remote-only files/directories, PC authoritative overwrite, native versions, rename, unavailable-source protection, outside-scope sibling retained.
+          - [Windows build](https://github.com/capskov/desktop/actions/runs/51431982283), [installer verification](https://github.com/capskov/desktop/actions/runs/51442913104), [actual Windows sync](https://github.com/capskov/desktop/actions/runs/51442913008).
+          - The Windows installer comes from exact source commit acc6589f8d0bf0e849f5e6f1c3139b3b9611dadf, included in this tag. GPL-2.0-or-later; credit to Nextcloud GmbH and upstream contributors.
+
+          Report problems in this fork; include client version and a sanitized log.
+          EOF
+          gh release create "$TAG" --repo "$GH_REPO" --target "$BUILD_SHA" --title "Nextcloud CAP Edition 35.0.6-cap.1" --notes-file notes.md --draft \
+            release/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi \
+            release/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256 \
+            release/cap-update.xml
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --latest
+      - name: Verify published assets and update feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,url,assets
+          [ "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$BUILD_SHA" ]
+          curl --fail --location --retry 6 --retry-all-errors --retry-delay 2 "https://github.com/$GH_REPO/releases/latest/download/cap-update.xml" -o public-update.xml
+          cmp public-update.xml release/cap-update.xml
+          mkdir published
+          gh release download "$TAG" --repo "$GH_REPO" --dir published --pattern '*.msi' --pattern '*.sha256'
+          cd published
+          sha256sum -c Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256
+          cmp Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256 ../release/Nextcloud-CAP-Edition-35.0.6-cap.1-x64.msi.sha256
+          echo "Published validated MSI, exact SHA256, source tag, and latest fork manifest verified."
