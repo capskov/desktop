@@ -3,7 +3,28 @@
   - SPDX-FileCopyrightText: 2011 Nextcloud GmbH and Nextcloud contributors
   - SPDX-License-Identifier: GPL-2.0-or-later
 -->
-# Nextcloud Desktop Client
+# Nextcloud One-way Sync & Backup
+
+**An unofficial Nextcloud Desktop fork for one-way PC-to-server synchronization and backup.**
+
+[**Download Windows x64 MSI**](https://github.com/capskov/desktop/releases/latest)
+
+- **One-way backup:** PC → Nextcloud; keep server-only files.
+- **One-way mirror:** PC → Nextcloud; delete server-only files in the selected folder via Nextcloud trash, including initial sync.
+- **Two-way sync:** original behavior, still the default. Choose per folder.
+
+One-way modes require full local files; test mirror mode with a disposable folder first. See the [release page](https://github.com/capskov/desktop/releases/latest) for Windows compatibility, checksum and verification.
+
+**Nextcloud 单向同步与备份：** 按目录选择单向备份或单向镜像，保留原有双向同步。
+
+[CAP development notes](CAP-UPLOAD-ONLY.md) · [Upstream Nextcloud Desktop](https://github.com/nextcloud/desktop)
+
+---
+
+<details>
+<summary>Original upstream documentation</summary>
+
+### Nextcloud Desktop Client
 
 [![REUSE status](https://api.reuse.software/badge/github.com/nextcloud/desktop)](https://api.reuse.software/info/github.com/nextcloud/desktop)
 
@@ -117,3 +138,5 @@ You can also [get professional support for Nextcloud and the desktop client](htt
     WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
     or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
     for more details.
+
+</details>
