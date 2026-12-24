@@ -3,35 +3,26 @@
   - SPDX-FileCopyrightText: 2011 Nextcloud GmbH and Nextcloud contributors
   - SPDX-License-Identifier: GPL-2.0-or-later
 -->
-# Nextcloud CAP Edition — One-way Sync, Upload-only Backup & Mirror
+# Nextcloud One-way Sync & Backup
 
-**An independent Nextcloud Desktop fork for users who need one-way PC-to-server synchronization and backup, without losing the original two-way sync option.**
+**An unofficial Nextcloud Desktop fork for one-way PC-to-server synchronization and backup.**
 
-[**Download the latest Windows x64 release (.msi)**](https://github.com/capskov/desktop/releases/latest) · [CAP source and development branch](https://github.com/capskov/desktop/tree/cap/one-way-sync) · [Upstream Nextcloud Desktop](https://github.com/nextcloud/desktop)
+[**Download Windows x64 MSI**](https://github.com/capskov/desktop/releases/latest)
 
-## Sync modes — choose separately for each folder
+- **One-way backup:** PC → Nextcloud; keep server-only files.
+- **One-way mirror:** PC → Nextcloud; delete server-only files in the selected folder via Nextcloud trash, including initial sync.
+- **Two-way sync:** original behavior, still the default. Choose per folder.
 
-| Mode | PC → Nextcloud | Nextcloud → PC | Remote-only files |
-| --- | --- | --- | --- |
-| Two-way sync (default) | Yes | Yes | Normal two-way synchronization |
-| One-way upload-only backup | Yes | No | Kept |
-| One-way upload-only mirror | Yes | No | Removed through the server's normal trash mechanism |
+One-way modes require full local files; test mirror mode with a disposable folder first. See the [release page](https://github.com/capskov/desktop/releases/latest) for Windows compatibility, checksum and verification.
 
-Both one-way modes make the PC authoritative; server edits to the same path are overwritten through ordinary Nextcloud uploads and server version history. Mirror mode can delete remote-only files on its first synchronization: test with a disposable folder first. One-way modes use full local files, not virtual/on-demand files. The client is independently branded and uses this fork's notification-only update feed.
+**Nextcloud 单向同步与备份：** 按目录选择单向备份或单向镜像，保留原有双向同步。
 
-## Windows download and compatibility
-
-The first release, **35.0.6-cap.1**, provides an unsigned Windows x64 MSI. It targets the upstream Windows 10/11 64-bit requirements; Windows 10 physical-PC testing is not yet independently verified. Native install/uninstall/coexistence and both modes on a real isolated Nextcloud server passed Windows CI. No ARM64, macOS or Linux CAP installer is distributed yet.
-
-## 中文说明：Nextcloud 单向同步、单向上传备份与镜像
-
-CAP Edition 支持按文件夹选择 **双向同步、单向备份、单向镜像**。单向备份保留 NAS 独有文件；单向镜像以本地 PC 为准，清理选定服务器目录中的独有文件（进入 Nextcloud 回收站）。[Windows x64 安装包及使用说明](https://github.com/capskov/desktop/releases/latest)。
+[CAP source](https://github.com/capskov/desktop/tree/cap/one-way-sync) · [Upstream Nextcloud Desktop](https://github.com/nextcloud/desktop)
 
 ---
 
-## Upstream Nextcloud Desktop reference
-
-The following is the upstream project's original documentation. The master branch is retained as the upstream tracking base; the CAP implementation is on [cap/one-way-sync](https://github.com/capskov/desktop/tree/cap/one-way-sync), and release tags identify the exact build source.
+<details>
+<summary>Original upstream documentation</summary>
 
 ### Nextcloud Desktop Client
 
@@ -146,3 +137,5 @@ You can also [get professional support for Nextcloud and the desktop client](htt
     WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
     or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
     for more details.
+
+</details>
